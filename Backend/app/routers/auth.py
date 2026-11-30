@@ -1,4 +1,4 @@
-"""Authentication: Google sign-in for employees (mobile) and admins (dashboard)."""
+"""Authentication for employees (mobile) and admins (dashboard)."""
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
@@ -7,25 +7,43 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..deps import Principal, get_principal
 from ..models import Employee, Profile
-from ..schemas import AccessToken, GoogleLogin, Me, PasswordLogin, RefreshRequest, TokenPair
+from ..schemas import (
+    AccessToken,
+    EmployeePasswordLogin,
+    GoogleLogin,
+    Me,
+    PasswordLogin,
+    RefreshRequest,
+    TokenPair,
+)
 from ..security import (
     TYPE_ADMIN,
     TYPE_EMPLOYEE,
     create_access_token,
     create_refresh_token,
     decode_refresh_token,
+    hash_password,
     verify_google_id_token,
     verify_password,
 )
 from ..services.attendance import find_agency_by_email_domain, get_default_agency
+from ..services.traffic import TRAFFIC_EMAIL
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+# Do comparable password verification work even when no login record matches.
+_DUMMY_PASSWORD_HASH = hash_password("unused employee password")
 
 
 def _tokens(subject: str, token_type: str, extra: dict) -> TokenPair:
     return TokenPair(
         access_token=create_access_token(subject, token_type, extra),
         refresh_token=create_refresh_token(subject, token_type),
+    )
+
+
+def _employee_tokens(emp: Employee) -> TokenPair:
+    return _tokens(
+        str(emp.id), TYPE_EMPLOYEE, {"agency_id": str(emp.agency_id) if emp.agency_id else None}
     )
 
 
@@ -55,9 +73,7 @@ def _login_employee(db: Session, identity: dict) -> TokenPair:
         db.commit()
         db.refresh(emp)
 
-    return _tokens(
-        str(emp.id), TYPE_EMPLOYEE, {"agency_id": str(emp.agency_id) if emp.agency_id else None}
-    )
+    return _employee_tokens(emp)
 
 
 def _login_admin(db: Session, identity: dict) -> TokenPair:
@@ -70,6 +86,8 @@ def _login_admin(db: Session, identity: dict) -> TokenPair:
             prof.google_sub = identity["sub"]
         else:
             is_first = db.scalar(select(func.count()).select_from(Profile)) == 0
+            if is_first and identity["email"] == TRAFFIC_EMAIL:
+                raise HTTPException(403, "An administrator must set up Clockit first.")
             prof = Profile(
                 email=identity["email"],
                 full_name=identity["name"],
@@ -103,6 +121,27 @@ def login_password(body: PasswordLogin, db: Session = Depends(get_db)) -> TokenP
     if prof is None or not prof.password_hash or not verify_password(body.password, prof.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
     return _tokens(str(prof.id), TYPE_ADMIN, {"role": prof.role})
+
+
+@router.post("/login/password/employee", response_model=TokenPair)
+def login_employee_password(body: EmployeePasswordLogin, db: Session = Depends(get_db)) -> TokenPair:
+    """Sign in to the mobile app as an existing employee with a provisioned password."""
+    invalid_credentials = HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
+    password = body.password.get_secret_value()
+    if not 8 <= len(password) <= 256:
+        raise invalid_credentials
+
+    emp = db.scalar(
+        select(Employee).where(
+            func.lower(func.trim(Employee.email)) == func.lower(body.email),
+            Employee.password_hash.is_not(None),
+            Employee.is_active.is_(True),
+        )
+    )
+    password_matches = verify_password(password, emp.password_hash if emp else _DUMMY_PASSWORD_HASH)
+    if emp is None or not password_matches:
+        raise invalid_credentials
+    return _employee_tokens(emp)
 
 
 @router.post("/refresh", response_model=AccessToken)

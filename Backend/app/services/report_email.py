@@ -16,20 +16,23 @@ the weekly scheduled send.
 import csv
 import io
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from html import escape
+from uuid import UUID
 from math import cos, pi, sin
 
+from fastapi import HTTPException
 from fpdf import FPDF
 from fpdf.fonts import FontFace
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..config import get_settings
 from ..models import AttendanceRecord, Employee
 from .attendance import today as today_utc
+from . import traffic
 from .mailer import send_email
-from .report_locations import build_location_rows, NOTE
+from .report_locations import build_location_rows, work_days_in_range, NOTE
 
 settings = get_settings()
 
@@ -76,7 +79,7 @@ class Report:
     employees: list[EmployeeSummary] = field(default_factory=list)
     # Band counts [early, l1, l2, l3] for this period and the one before it.
     bands: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
-    prev_bands: list[int] = field(default_factory=lambda: [0, 0, 0, 0])
+    prev_bands: list[int] | None = field(default_factory=lambda: [0, 0, 0, 0])
 
     @property
     def late_count(self) -> int:
@@ -125,17 +128,22 @@ def _band_of(record: AttendanceRecord) -> int:
     return 3
 
 
-def _band_counts(db: Session, date_from: date, date_to: date) -> list[int]:
+def _band_counts(db: Session, date_from: date, date_to: date, agency_ids: tuple[UUID, ...] | None) -> list[int]:
     counts = [0, 0, 0, 0]
     stmt = select(AttendanceRecord).where(
         AttendanceRecord.date >= date_from, AttendanceRecord.date <= date_to
     )
+    if agency_ids is not None:
+        stmt = stmt.where(traffic.record_filter(agency_ids))
     for rec in db.scalars(stmt):
         counts[_band_of(rec)] += 1
     return counts
 
 
-def build_report(db: Session, date_from: date, date_to: date) -> Report:
+def build_report(
+    db: Session, date_from: date, date_to: date, *,
+    agency_ids: tuple[UUID, ...] | None = None, compare_previous: bool = True,
+) -> Report:
     report = Report(
         date_from=date_from,
         date_to=date_to,
@@ -144,9 +152,12 @@ def build_report(db: Session, date_from: date, date_to: date) -> Report:
 
     # Start from the full active roster — employees with no clock-ins at all
     # must still appear (fully absent), which a records-only query would miss.
-    employees = db.scalars(
-        select(Employee).options(joinedload(Employee.agency)).where(Employee.is_active.is_(True))
-    ).all()
+    roster = select(Employee).options(joinedload(Employee.agency)).where(Employee.is_active.is_(True))
+    if agency_ids is not None:
+        day_end = datetime.combine(date_to, time.max, tzinfo=timezone.utc)
+        roster = roster.where(Employee.agency_id.in_(agency_ids),
+                              or_(Employee.agency_assigned_at.is_(None), Employee.agency_assigned_at <= day_end))
+    employees = db.scalars(roster).all()
     by_id: dict[str, EmployeeSummary] = {
         str(e.id): EmployeeSummary(
             name=e.name,
@@ -156,12 +167,15 @@ def build_report(db: Session, date_from: date, date_to: date) -> Report:
         for e in employees
     }
 
-    records = db.scalars(
+    record_query = (
         select(AttendanceRecord)
         .options(joinedload(AttendanceRecord.employee).joinedload(Employee.agency), selectinload(AttendanceRecord.sessions))
         .where(AttendanceRecord.date >= date_from, AttendanceRecord.date <= date_to)
         .order_by(AttendanceRecord.date)
-    ).all()
+    )
+    if agency_ids is not None:
+        record_query = record_query.where(traffic.record_filter(agency_ids))
+    records = db.scalars(record_query).all()
 
     for rec in records:
         key = str(rec.employee_id)
@@ -180,20 +194,29 @@ def build_report(db: Session, date_from: date, date_to: date) -> Report:
         summary.total_hours += hours
         report.total_hours += hours
 
-    report.locations = build_location_rows(employees, records, date_from, date_to)
+    employee_ids = {employee.id for employee in employees} | {record.employee_id for record in records}
+    work_days = work_days_in_range(db, employee_ids, date_from, date_to)
+    report.locations = build_location_rows(
+        employees, records, date_from, date_to,
+        work_days=work_days, respect_assignment_start=agency_ids is not None,
+    )
     for summary in by_id.values():
         summary.missing_days = 0
     for row in report.locations:
         day = date.fromisoformat(row['date'])
-        expected = row['planned'] in ('Office', 'Remote') or (row['planned'] == 'Not set' and day.weekday() < 5)
-        if expected and day <= today_utc() and row['actual'] == 'No clock-in':
+        mode = row['planned_mode']
+        expected = day.weekday() < 5 if mode is None else mode != 'off'
+        if expected and day <= today_utc() and row['actual'] == 'No clock-in' and not row['reconciled']:
             by_id[row['employee_id']].missing_days += 1
     report.total_records = len(records)
     report.employees = sorted(by_id.values(), key=lambda s: s.name.lower())
 
     # Same-length preceding period, for the week-over-week comparison.
     span = (date_to - date_from).days + 1
-    report.prev_bands = _band_counts(db, date_from - timedelta(days=span), date_from - timedelta(days=1))
+    report.prev_bands = (
+        _band_counts(db, date_from - timedelta(days=span), date_from - timedelta(days=1), agency_ids)
+        if compare_previous else None
+    )
     return report
 
 
@@ -341,24 +364,27 @@ def render_pdf(report: Report) -> bytes:
     pdf.set_text_color(20, 18, 16)
     pdf.set_xy(pdf.l_margin, top)
     pdf.cell(90, 5, "CHART 1: THIS PERIOD")
-    pdf.set_xy(pdf.l_margin + 95, top)
-    pdf.cell(90, 5, "CHART 2: PREVIOUS PERIOD")
     _pie(pdf, pdf.l_margin + 22, top + 30, 20, report.bands)
     _legend(pdf, pdf.l_margin + 48, top + 18, report.bands)
-    _pie(pdf, pdf.l_margin + 117, top + 30, 20, report.prev_bands)
-    _legend(pdf, pdf.l_margin + 143, top + 18, report.prev_bands)
+    if report.prev_bands is not None:
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.set_text_color(20, 18, 16)
+        pdf.set_xy(pdf.l_margin + 95, top)
+        pdf.cell(90, 5, "CHART 2: PREVIOUS PERIOD")
+        _pie(pdf, pdf.l_margin + 117, top + 30, 20, report.prev_bands)
+        _legend(pdf, pdf.l_margin + 143, top + 18, report.prev_bands)
     pdf.set_y(top + 56)
 
     # Trend comparison, plainly stated rather than another chart.
-    cur, prev = _pct(report.bands), _pct(report.prev_bands)
-    if sum(report.prev_bands):
+    if report.prev_bands and sum(report.prev_bands):
+        cur, prev = _pct(report.bands), _pct(report.prev_bands)
         deltas = []
         for label, c, p in zip(BAND_LABELS, cur, prev):
             diff = c - p
             word = "up" if diff > 0 else "down" if diff < 0 else "unchanged"
             deltas.append(f"{label} {c:.0f}% ({word} {abs(diff):.0f} pts)" if diff else f"{label} {c:.0f}% (unchanged)")
         _body(pdf, "Compared with the previous period: " + "; ".join(deltas) + ".")
-    else:
+    elif report.prev_bands is not None:
         _body(pdf, "No data for the previous period, so no comparison is shown.")
 
     # --- 2. Table 1 ----------------------------------------------------------
@@ -419,7 +445,7 @@ def render_pdf(report: Report) -> bytes:
             pdf,
             f"{len(absentees)} team members, accounting for {len(absentees) * 100 / total_emp:.0f}% of "
             f"{len(report.employees)} team members, recorded absences during the period under review. "
-            "Remote days still require a clock-in; scheduled off-duty days are excluded. "
+            "Scheduled off-duty and reconciled days are excluded. "
             "For employees without a schedule, Monday to Friday is assumed. Leave reasons need to be filled in manually.",
         )
     else:
@@ -438,7 +464,7 @@ def render_pdf(report: Report) -> bytes:
         for item in report.locations:
             row = table.row()
             for key in ['date', 'name', 'planned', 'actual', 'check']:
-                row.cell(item[key])
+                row.cell(item[key].encode("latin-1", errors="replace").decode("latin-1"))
     return bytes(pdf.output())
 
 
@@ -520,7 +546,16 @@ def send_report(
 ) -> bool:
     """message: optional personal note from the sender, shown at the top of
     the email body (not in the attachments)."""
-    report = build_report(db, date_from, date_to)
+    ids = None
+    is_traffic = traffic.email_has_traffic_role(db, to)
+    if to.casefold() == traffic.TRAFFIC_EMAIL and not is_traffic:
+        return False
+    if is_traffic:
+        try:
+            ids = traffic.agency_ids(db)
+        except HTTPException:
+            return False
+    report = build_report(db, date_from, date_to, agency_ids=ids)
     stem = f"attendance_{date_from}_to_{date_to}"
     return send_email(
         to=to,

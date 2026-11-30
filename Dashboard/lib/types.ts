@@ -4,6 +4,7 @@
 export interface Agency {
   id: string
   name: string
+  logo_version?: string | null
   agency_code: string | null
   address: string | null
   is_active: boolean | null
@@ -64,7 +65,7 @@ export interface AttendanceRecord {
   sessions?: AttendanceSession[]
 }
 
-export type Role = "super_admin" | "it" | "hr" | "front_desk" | "employee"
+export type Role = "super_admin" | "it" | "hr" | "front_desk" | "employee" | "traffic"
 
 export interface AttendanceQrToken {
   expires_in_seconds?: number | null
@@ -85,8 +86,61 @@ export interface Profile {
   full_name: string | null
   role: Role
   created_at: string | null
+  is_traffic_mailbox: boolean
+  traffic_coverage?: TrafficCoverage | null
   has_google: boolean
   has_password: boolean
+}
+
+export interface TrafficCoverage {
+  start_date: string
+  end_date: string
+}
+
+export interface TrafficDelegation extends TrafficCoverage {
+  id: string
+  staff_email: string
+  staff_name: string | null
+}
+
+export type StaffLocation = "office" | "home" | "off_site" | "client_program" | "off"
+
+export interface StaffWorkDay {
+  planned_location: StaffLocation | null
+  assignment_detail: string | null
+  reconciled_location: StaffLocation | null
+  reconciliation_note: string | null
+  revision: number
+}
+
+export interface TrafficEmployee {
+  id: string
+  name: string
+  agency: string
+  planned: string
+  location: string
+  schedule_check?: string
+  clock_in: string | null
+  clock_out: string | null
+  status: string | null
+  work_day: StaffWorkDay
+}
+
+export interface TrafficReportEmployee {
+  name: string
+  agency: string
+  on_time: number
+  late: number
+  missing_days: number
+  total_hours: number
+}
+
+export interface TrafficReportSummary {
+  clock_ins: number
+  late_arrivals: number
+  missing_days: number
+  reconciled_days: number
+  employees: TrafficReportEmployee[]
 }
 
 export type NotificationStatus = "scheduled" | "sent" | "canceled"

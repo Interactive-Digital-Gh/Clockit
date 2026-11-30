@@ -60,6 +60,7 @@ import {
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { ExportMenu } from "@/components/export-menu"
 import { RequireRole } from "@/components/require-role"
+import { TrafficReports } from "@/components/traffic-reports"
 import { api, ApiError } from "@/lib/api"
 import { formatHours, cn } from "@/lib/utils"
 import { useProfile } from "@/hooks/use-profile"
@@ -91,8 +92,10 @@ function workingDaysElapsed(start: Date, end: Date): number {
 
 export default function ReportsPage() {
   return (
-    <RequireRole allowed={VIEW_ALL_ROLES}>
-      <ReportsPageContent />
+    <RequireRole allowed={[...VIEW_ALL_ROLES, "traffic"]} allow={(profile) => !!profile.traffic_coverage}>
+      {(profile) => VIEW_ALL_ROLES.includes(profile.role)
+        ? <ReportsPageContent />
+        : <TrafficReports coverage={profile.traffic_coverage} />}
     </RequireRole>
   )
 }
@@ -186,9 +189,10 @@ function ReportsPageContent() {
   const [isCalendarOpen, setIsCalendarOpen] = useState(false)
   const [employees, setEmployees] = useState<Employee[]>([])
   const [records, setRecords] = useState<AttendanceRecord[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [loadedRange, setLoadedRange] = useState<{ start: Date; end: Date } | null>(null)
 
   const { start, end } = useMemo(() => periodRange(timeframe, currentDate), [timeframe, currentDate])
+  const isLoading = loadedRange?.start !== start || loadedRange?.end !== end
 
   useEffect(() => {
     let cancelled = false
@@ -202,14 +206,13 @@ function ReportsPageContent() {
 
   useEffect(() => {
     let cancelled = false
-    setIsLoading(true)
     api
       .attendance({ date_from: format(start, "yyyy-MM-dd"), date_to: format(end, "yyyy-MM-dd") })
       .then((data) => {
         if (!cancelled) setRecords(data)
       })
       .finally(() => {
-        if (!cancelled) setIsLoading(false)
+        if (!cancelled) setLoadedRange({ start, end })
       })
     return () => {
       cancelled = true

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Linking } from 'react-native';
+import { ActivityIndicator, Alert, View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet, Linking } from 'react-native';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { ArrowLeft01Icon, ArrowUp01Icon, ArrowDown01Icon, Mail01Icon, LinkSquare01Icon } from '@hugeicons/core-free-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { COLORS } from '../constants/colors';
+import { api } from '../lib/api';
 
 const APP_VERSION = '1.0.0';
 const HR_EMAIL = 'hr@interactivedigital.com';
@@ -57,6 +58,26 @@ function FAQItem({ q, a }: { q: string; a: string }) {
 export default function HelpSupportScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
+  const [showIssueForm, setShowIssueForm] = useState(false);
+  const [details, setDetails] = useState('');
+  const [sending, setSending] = useState(false);
+  const [issueError, setIssueError] = useState('');
+
+  async function sendReport() {
+    if (sending || !details.trim()) return;
+    setSending(true);
+    setIssueError('');
+    try {
+      await api.reportIssue(details.trim());
+      setDetails('');
+      setShowIssueForm(false);
+      Alert.alert('Issue report sent');
+    } catch (reason) {
+      setIssueError(reason instanceof Error ? reason.message : 'Couldn’t send the report. Try again.');
+    } finally {
+      setSending(false);
+    }
+  }
 
   return (
     <View style={styles.container}>
@@ -73,6 +94,7 @@ export default function HelpSupportScreen() {
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 32 }]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         <Text style={styles.sectionHeader}>FREQUENTLY ASKED QUESTIONS</Text>
         <View style={styles.card}>
@@ -86,6 +108,47 @@ export default function HelpSupportScreen() {
 
         <Text style={styles.sectionHeader}>CONTACT</Text>
         <View style={styles.card}>
+          <TouchableOpacity
+            style={styles.contactRow}
+            onPress={() => setShowIssueForm((visible) => !visible)}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showIssueForm, disabled: sending }}
+            disabled={sending}
+          >
+            <View style={styles.iconWrap}>
+              <HugeiconsIcon icon={Mail01Icon} size={18} color={COLORS.primary} />
+            </View>
+            <Text style={[styles.contactLabel, { flex: 1 }]}>Report an issue</Text>
+            <HugeiconsIcon icon={showIssueForm ? ArrowUp01Icon : ArrowDown01Icon} size={16} color={COLORS.muted} />
+          </TouchableOpacity>
+          {showIssueForm && (
+            <View style={styles.issueForm}>
+              <Text style={styles.issueLabel}>Details</Text>
+              <TextInput
+                accessibilityLabel="Issue details"
+                placeholder="Describe an error, issue, or suggested change."
+                placeholderTextColor={COLORS.muted}
+                style={styles.issueInput}
+                value={details}
+                onChangeText={setDetails}
+                editable={!sending}
+                maxLength={3000}
+                multiline
+              />
+              {issueError ? <Text accessibilityRole="alert" style={styles.issueError}>{issueError}</Text> : null}
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityState={{ disabled: sending || !details.trim() }}
+                style={[styles.issueSubmit, (sending || !details.trim()) && styles.issueSubmitDisabled]}
+                disabled={sending || !details.trim()}
+                onPress={sendReport}
+              >
+                {sending ? <ActivityIndicator color="#fff" /> : <Text style={styles.issueSubmitLabel}>Send report</Text>}
+              </TouchableOpacity>
+            </View>
+          )}
+          <View style={styles.divider} />
           <TouchableOpacity
             style={styles.contactRow}
             onPress={() => Linking.openURL(`mailto:${HR_EMAIL}?subject=Clockit Support`)}
@@ -134,6 +197,19 @@ const styles = StyleSheet.create({
   contactRow: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16 },
   iconWrap: { width: 38, height: 38, borderRadius: 11, backgroundColor: COLORS.primaryLight, alignItems: 'center', justifyContent: 'center' },
   contactLabel: { fontSize: 15, fontFamily: 'PlusJakartaSans_600SemiBold', color: COLORS.dark, marginBottom: 2 },
+  issueForm: { gap: 8, paddingBottom: 16 },
+  issueLabel: { fontSize: 13, fontFamily: 'PlusJakartaSans_600SemiBold', color: COLORS.dark },
+  issueInput: {
+    minHeight: 96, borderWidth: 1, borderColor: COLORS.border, borderRadius: 11,
+    padding: 12, textAlignVertical: 'top', color: COLORS.dark, fontFamily: 'PlusJakartaSans_400Regular',
+  },
+  issueError: { color: COLORS.primary, fontSize: 13 },
+  issueSubmit: {
+    alignSelf: 'flex-start', borderRadius: 10, backgroundColor: COLORS.primary,
+    paddingHorizontal: 16, minHeight: 44, justifyContent: 'center',
+  },
+  issueSubmitDisabled: { opacity: 0.5 },
+  issueSubmitLabel: { color: '#fff', fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14 },
   contactSub: { fontSize: 12, fontFamily: 'JetBrainsMono_400Regular', color: COLORS.muted },
   versionBlock: { alignItems: 'center', paddingVertical: 24, gap: 4 },
   versionLabel: { fontSize: 14, fontFamily: 'PlusJakartaSans_700Bold', color: COLORS.dark },

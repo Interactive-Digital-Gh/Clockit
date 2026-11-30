@@ -1,0 +1,336 @@
+"""Traffic permissions, staffing assignments, and attendance reconciliation."""
+import unittest
+from io import BytesIO
+from datetime import date, datetime, timedelta, timezone
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import DefaultClause, MetaData, create_engine, event, select, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.database import get_db
+from app.main import app
+from app.models import Agency, AttendanceRecord, AttendanceSession, Employee, Profile, StaffWorkDay, TrafficDelegation
+from app.security import TYPE_ADMIN, create_access_token
+from app.services import traffic
+from app.services.report_email import build_report, send_report
+
+
+@compiles(JSONB, "sqlite")
+def _test_json(_type, _compiler, **_kwargs):
+    return "JSON"
+
+
+class TrafficWorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+
+        @event.listens_for(engine, "connect")
+        def add_uuid_default(connection, _):
+            connection.create_function("gen_random_uuid", 0, lambda: uuid4().hex)
+
+        schema = MetaData()
+        for model in (Agency, Employee, Profile, AttendanceRecord, AttendanceSession, StaffWorkDay, TrafficDelegation):
+            copied = model.__table__.to_metadata(schema)
+            if "id" in copied.c and copied.c.id.server_default is not None:
+                copied.c.id.server_default = DefaultClause(text("(gen_random_uuid())"))
+            if "created_at" in copied.c:
+                copied.c.created_at.server_default = DefaultClause(text("CURRENT_TIMESTAMP"))
+        schema.create_all(engine)
+        self.addCleanup(engine.dispose)
+        self.db = Session(engine)
+        self.addCleanup(self.db.close)
+        app.dependency_overrides[get_db] = lambda: self.db
+        self.addCleanup(app.dependency_overrides.pop, get_db)
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+
+        self.hq = self.new(Agency, name="ID HQ", agency_code="ID-HQ")
+        self.field = self.new(Agency, name="ID Field", agency_code="ID-REM")
+        self.other = self.new(Agency, name="Company Two", agency_code="OTHER")
+        self.admin = self.new(Profile, email="blaise.mennia@interactivedigital.com.gh", role="it")
+        self.operator = self.new(Profile, email=traffic.TRAFFIC_EMAIL, role="traffic")
+        self.member = self.new(Profile, email="employee@example.org", role="employee")
+        mapping = patch.object(traffic.get_settings(), "id_traffic_agency_ids", (self.hq.id, self.field.id))
+        mapping.start()
+        self.addCleanup(mapping.stop)
+        self.day = date(2026, 11, 23)
+        self.when = datetime(2026, 11, 23, 8, 0, tzinfo=timezone.utc)
+        for name, agency in [("ID Arrival", self.hq), ("ID Field Staff", self.field), ("Outside Staff", self.other), ("Unassigned Staff", None)]:
+            employee = self.new(Employee, name=name, agency=agency)
+            self.record(employee, self.when)
+            self.record(employee, self.when - timedelta(days=1))
+        transferred = self.new(Employee, name="New ID Employee", agency=self.hq, agency_assigned_at=self.when)
+        self.record(transferred, self.when - timedelta(days=1))
+        self.db.commit()
+
+    def new(self, cls, **kwargs):
+        item = cls(id=uuid4(), **kwargs)
+        self.db.add(item)
+        self.db.flush()
+        return item
+
+    def record(self, employee, when):
+        self.new(AttendanceRecord, employee_id=employee.id, date=when.date(), clock_in_time=when)
+
+    def headers(self, profile):
+        return {"Authorization": "Bearer " + create_access_token(str(profile.id), TYPE_ADMIN, {"role": profile.role})}
+
+    def get(self, path, profile):
+        return self.client.get(path, headers=self.headers(profile))
+
+    def test_traffic_roles_see_id_only_rows_and_downloads(self):
+        assigned = self.client.patch(f"/profiles/{self.member.id}/role", headers=self.headers(self.admin), json={"role": "traffic"})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        path = f"/traffic/day?day={self.day}&agency_id={self.other.id}"
+        day = self.get(path, self.member)
+        self.assertEqual(day.status_code, 200, day.text)
+        self.assertEqual(day.json(), self.get(path, self.operator).json())
+        rows = day.json()["employees"]
+        self.assertEqual({r["name"] for r in rows}, {"ID Arrival", "ID Field Staff", "New ID Employee"})
+        self.assertTrue(all("clock_in_public_ip" not in r for r in rows))
+        summary_url = f"/traffic/report/summary?date_from={self.day}&date_to={self.day}"
+        summary = self.get(summary_url, self.member)
+        self.assertEqual(summary.status_code, 200, summary.text)
+        self.assertIn("no-store", summary.headers["cache-control"])
+        self.assertEqual(summary.json()["clock_ins"], 2)
+        self.assertEqual({row["name"] for row in summary.json()["employees"]}, {row["name"] for row in rows})
+        self.assertEqual(self.get(summary_url, self.admin).status_code, 403)
+        for fmt in ("pdf", "csv"):
+            url = f"/traffic/report?date_from={self.day}&date_to={self.day}&format={fmt}"
+            results = [self.get(url, p) for p in (self.member, self.operator)]
+            for response in results:
+                self.assertEqual(response.status_code, 200, response.content[:50])
+                self.assertIn("no-store", response.headers["cache-control"])
+            if fmt == "csv":
+                self.assertEqual(results[0].content, results[1].content)
+                self.assertIn("ID Field Staff", results[0].text)
+                self.assertNotIn("Outside Staff", results[0].text)
+            else:
+                self.assertTrue(all(r.content.startswith(b"%PDF") for r in results))
+        report = build_report(self.db, self.day, self.day, agency_ids=traffic.agency_ids(self.db))
+        self.assertEqual(sum(report.prev_bands), 2)
+        self.assertEqual(report.total_records, 2)
+
+    def test_assignment_and_revocation_use_current_role(self):
+        day = f"/traffic/day?day={self.day}"
+        for path in (day, "/traffic/logo", f"/traffic/report?date_from={self.day}&date_to={self.day}&format=csv"):
+            self.assertEqual(self.get(path, self.admin).status_code, 403)
+        self.assertEqual(self.get("/profiles/me", self.admin).json()["role"], "it")
+
+        member_headers = self.headers(self.member)
+        admin_headers = self.headers(self.admin)
+        role_path = f"/profiles/{self.member.id}/role"
+        self.assertEqual(self.client.get(day, headers=member_headers).status_code, 403)
+        self.assertEqual(self.client.patch(role_path, headers=member_headers, json={"role": "traffic"}).status_code, 403)
+        assigned = self.client.patch(role_path, headers=admin_headers, json={"role": "traffic"})
+        self.assertEqual(assigned.status_code, 200, assigned.text)
+        self.assertEqual(assigned.json()["role"], "traffic")
+        self.assertEqual(self.client.get("/profiles/me", headers=member_headers).json()["role"], "traffic")
+        self.assertEqual(self.client.get(day, headers=member_headers).status_code, 200)
+        self.assertEqual(self.client.get("/reports/overview", headers=member_headers).status_code, 403)
+        employee = self.db.scalar(select(Employee).where(Employee.name == "ID Arrival"))
+        employee.email = self.member.email
+        self.db.commit()
+        personal = self.client.get("/attendance/my", headers=member_headers)
+        self.assertEqual(personal.status_code, 200, personal.text)
+        self.assertTrue(personal.json())
+        self.assertEqual({row["employee_id"] for row in personal.json()}, {str(employee.id)})
+        self.assertEqual(self.client.get("/attendance/my/today", headers=member_headers).status_code, 200)
+
+        traffic_headers = self.headers(self.member)
+        revoked = self.client.patch(role_path, headers=admin_headers, json={"role": "employee"})
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        self.assertEqual(self.client.get(day, headers=traffic_headers).status_code, 403)
+
+        self.operator.role = "employee"
+        self.db.commit()
+        self.assertEqual(self.get(day, self.operator).status_code, 403)
+        self.assertFalse(send_report(self.db, self.operator.email, self.day, self.day))
+
+    def test_staff_assignment_and_reconciliation_in_the_daily_roster_and_reports(self):
+        employee = self.db.scalar(select(Employee).where(Employee.name == "New ID Employee"))
+        path = f"/traffic/day/{self.day}/employees/{employee.id}"
+        headers = self.headers(self.operator)
+        plan = {"revision": 0, "planned_location": "client_program", "assignment_detail": "Airport launch"}
+        response = self.client.put(path, headers=headers, json=plan)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["revision"], 1)
+        self.assertEqual(self.client.put(path, headers=headers, json=plan).status_code, 409)
+
+        report = build_report(self.db, self.day, self.day, agency_ids=traffic.agency_ids(self.db))
+        summary = next(item for item in report.employees if item.name == employee.name)
+        self.assertEqual(report.absent_days(summary), 1)
+        check = next(row for row in report.locations if row["employee_id"] == str(employee.id))
+        self.assertEqual(check["check"], "No clock-in")
+        roster = self.get(f"/traffic/day?day={self.day}", self.operator).json()["employees"]
+        self.assertEqual(next(row for row in roster if row["id"] == str(employee.id))["schedule_check"], check["check"])
+
+        edited = {**plan, "revision": 1, "reconciled_location": "off_site", "reconciliation_note": "Confirmed by project lead"}
+        response = self.client.put(path, headers=headers, json=edited)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.db.get(StaffWorkDay, (employee.id, self.day)).updated_by, self.operator.id)
+
+        roster = self.get(f"/traffic/day?day={self.day}", self.operator).json()["employees"]
+        row = next(item for item in roster if item["id"] == str(employee.id))
+        self.assertEqual(row["planned"], "Client program (Airport launch)")
+        self.assertEqual(row["work_day"]["reconciled_location"], "off_site")
+        self.assertEqual(row["schedule_check"], "Reconciled: Off-site")
+        self.assertEqual(row["location"], "No clock-in")
+        self.assertIsNone(row["clock_in"])
+        report = build_report(self.db, self.day, self.day, agency_ids=traffic.agency_ids(self.db))
+        summary = next(item for item in report.employees if item.name == employee.name)
+        self.assertEqual(report.absent_days(summary), 0)
+        self.assertEqual(report.total_records, 2)
+        exported = self.get(f"/traffic/report?date_from={self.day}&date_to={self.day}&format=csv", self.operator)
+        self.assertIn("Client program (Airport launch),No clock-in,Reconciled: Off-site", exported.text)
+        preview = self.get(f"/traffic/report/summary?date_from={self.day}&date_to={self.day}", self.operator)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["reconciled_days"], 1)
+        self.assertEqual(preview.json()["missing_days"], 0)
+
+        cleared = self.client.put(path, headers=headers, json={"revision": 2})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertIsNone(cleared.json()["reconciled_location"])
+        self.assertIsNone(cleared.json()["planned_location"])
+
+    def test_staff_assignment_rejects_outside_roster_and_invalid_edits(self):
+        outside = self.db.scalar(select(Employee).where(Employee.name == "Outside Staff"))
+        employee = self.db.scalar(select(Employee).where(Employee.name == "New ID Employee"))
+        path = f"/traffic/day/{self.day}/employees/{employee.id}"
+        headers = self.headers(self.operator)
+        plan = {"revision": 0, "planned_location": "home"}
+        self.assertEqual(self.client.put(path, headers=self.headers(self.member), json=plan).status_code, 403)
+        self.assertEqual(self.client.put(f"/traffic/day/{self.day}/employees/{outside.id}", headers=headers, json=plan).status_code, 404)
+        previous_day = self.day - timedelta(days=1)
+        self.assertEqual(self.client.put(f"/traffic/day/{previous_day}/employees/{employee.id}", headers=headers, json=plan).status_code, 404)
+        self.assertEqual(self.client.put(path, headers=headers, json={**plan, "planned_location": "client_program"}).status_code, 422)
+        self.assertEqual(self.client.put(path, headers=headers, json={**plan, "reconciled_location": "home"}).status_code, 422)
+        tomorrow = date.today() + timedelta(days=1)
+        future = f"/traffic/day/{tomorrow}/employees/{employee.id}"
+        self.assertEqual(self.client.put(future, headers=headers, json={**plan, "reconciled_location": "home", "reconciliation_note": "Confirmed"}).status_code, 422)
+        self.assertEqual(self.client.put(future, headers=headers, json=plan).status_code, 200)
+
+    def test_traffic_user_clocks_in_on_their_own_record(self):
+        employee = self.new(Employee, name="Traffic Operator", agency=self.hq, email=self.operator.email)
+        self.db.commit()
+        headers = self.headers(self.operator)
+        arrival = self.client.post("/attendance/my/clock-in", headers=headers, json={})
+        self.assertEqual(arrival.status_code, 200, arrival.text)
+        self.assertEqual(arrival.json()["employee_id"], str(employee.id))
+        self.assertIsNone(arrival.json()["clock_out_time"])
+
+    def test_temporary_handover_limits_staff_dates_and_permissions(self):
+        employee = self.db.scalar(select(Employee).where(Employee.name == "ID Arrival"))
+        employee.email = self.member.email
+        outsider = self.new(Profile, email="outside@example.org", role="employee")
+        self.db.scalar(select(Employee).where(Employee.name == "Outside Staff")).email = outsider.email
+        self.db.commit()
+        path = "/traffic/delegations"
+        owner_headers = self.headers(self.operator)
+        staff_headers = self.headers(self.member)
+        end = self.day + timedelta(days=1)
+        details = {"staff_email": self.member.email, "start_date": self.day.isoformat(), "end_date": end.isoformat()}
+
+        with patch("app.routers.traffic.today", return_value=self.day - timedelta(days=1)):
+            self.assertEqual(self.client.post(path, headers=owner_headers, json={**details, "staff_email": outsider.email}).status_code, 422)
+            created = self.client.post(path, headers=owner_headers, json=details)
+            self.assertEqual(created.status_code, 201, created.text)
+            self.assertEqual(self.client.post(path, headers=owner_headers, json=details).status_code, 409)
+        with patch("app.services.traffic.today", return_value=self.day - timedelta(days=1)):
+            self.assertEqual(self.get(f"/traffic/day?day={self.day}", self.member).status_code, 403)
+
+        with patch("app.services.traffic.today", return_value=self.day), patch("app.routers.traffic.today", return_value=self.day):
+            profile = self.get("/profiles/me", self.member).json()
+            self.assertEqual(profile["role"], "employee")
+            self.assertEqual(profile["traffic_coverage"], {"start_date": self.day.isoformat(), "end_date": end.isoformat()})
+            self.assertEqual(self.get(path, self.operator).json(), [created.json()])
+            self.assertEqual(self.client.post(path, headers=staff_headers, json=details).status_code, 403)
+            outside_day = self.day - timedelta(days=1)
+            self.assertEqual(self.get(f"/traffic/day?day={outside_day}", self.member).status_code, 403)
+            self.assertEqual(self.get(f"/traffic/day?day={self.day}", self.member).status_code, 200)
+            self.assertEqual(self.client.put(
+                f"/traffic/day/{self.day}/employees/{employee.id}", headers=staff_headers,
+                json={"revision": 0, "planned_location": "home"},
+            ).status_code, 200)
+            self.assertEqual(self.db.get(StaffWorkDay, (employee.id, self.day)).updated_by, self.member.id)
+            self.assertEqual(self.get("/reports/overview", self.member).status_code, 403)
+            report = self.get(f"/traffic/report?date_from={outside_day}&date_to={self.day}&format=csv", self.member)
+            self.assertEqual(report.status_code, 403)
+            self.assertEqual(self.get(f"/traffic/report/summary?date_from={outside_day}&date_to={self.day}", self.member).status_code, 403)
+            self.assertEqual(self.get(f"/traffic/report/summary?date_from={self.day}&date_to={self.day}", self.member).status_code, 200)
+            with patch("app.services.report_email._band_counts") as comparison:
+                report = self.get(f"/traffic/report?date_from={self.day}&date_to={self.day}&format=pdf", self.member)
+                self.assertEqual(report.status_code, 200, report.content[:50])
+                comparison.assert_not_called()
+
+        with patch("app.services.traffic.today", return_value=end + timedelta(days=1)):
+            self.assertIsNone(self.get("/profiles/me", self.member).json()["traffic_coverage"])
+        revoked = self.client.delete(f"{path}/{created.json()['id']}", headers=owner_headers)
+        self.assertEqual(revoked.status_code, 204)
+        with patch("app.services.traffic.today", return_value=self.day):
+            self.assertEqual(self.get(f"/traffic/day?day={self.day}", self.member).status_code, 403)
+
+    def test_mapping_and_delivered_report(self):
+        self.member.role = "traffic"
+        self.db.commit()
+        for profile in (self.operator, self.member):
+            with patch("app.services.report_email.send_email", return_value=True) as mail:
+                self.assertTrue(send_report(self.db, profile.email, self.day, self.day))
+                self.assertIn("ID Arrival", mail.call_args.kwargs["html"])
+                self.assertNotIn("Outside Staff", mail.call_args.kwargs["html"])
+                self.assertNotIn(b"Outside Staff", mail.call_args.kwargs["attachments"][1][1])
+        self.hq.is_active = False
+        self.db.commit()
+        self.assertEqual(self.get(f"/traffic/day?day={self.day}", self.member).status_code, 409)
+
+    def test_agency_logos_can_be_managed_independently(self):
+        def image_bytes(color, size=(400, 120)):
+            with BytesIO() as buffer:
+                Image.new("RGBA", size, color).save(buffer, "PNG")
+                return buffer.getvalue()
+
+        def upload(agency, image, profile=None):
+            return self.client.put(f"/agencies/{agency.id}/logo", headers=self.headers(profile or self.admin), content=image)
+
+        id_path = f"/agencies/{self.hq.id}/logo"
+        other_path = f"/agencies/{self.other.id}/logo"
+        self.assertEqual(self.get("/traffic/logo", self.operator).status_code, 204)
+
+        other = upload(self.other, image_bytes("green"))
+        self.assertEqual(other.status_code, 200)
+        self.assertEqual(self.get("/traffic/logo", self.operator).status_code, 204)
+        first = upload(self.hq, image_bytes("red"))
+        self.assertEqual(first.status_code, 200)
+        self.assertIsNotNone(first.json()["logo_version"])
+        self.assertNotIn("logo_png", first.json())
+
+        logo = self.get("/traffic/logo", self.operator)
+        self.assertEqual(logo.content, self.get(id_path, self.admin).content)
+        self.assertNotEqual(logo.content, self.get(other_path, self.admin).content)
+        self.assertEqual(logo.headers["content-type"], "image/png")
+        with Image.open(BytesIO(logo.content)) as resized:
+            self.assertEqual(resized.size, (256, 77))
+
+        self.assertEqual(upload(self.hq, b"<svg/>").status_code, 422)
+        self.assertEqual(upload(self.hq, image_bytes("red", (4097, 1))).status_code, 422)
+        self.assertEqual(upload(self.hq, b"x" * (1024 * 1024 + 1)).status_code, 413)
+        self.assertEqual(upload(self.hq, image_bytes("blue"), self.operator).status_code, 403)
+        self.assertEqual(self.get(other_path, self.operator).status_code, 403)
+        self.assertEqual(self.get(id_path, self.admin).content, logo.content)
+
+        replacement = upload(self.hq, image_bytes("blue"))
+        self.assertEqual(replacement.status_code, 200)
+        self.assertNotEqual(replacement.json()["logo_version"], first.json()["logo_version"])
+        self.assertNotEqual(self.get("/traffic/logo", self.operator).content, logo.content)
+        self.assertEqual(self.client.delete(id_path, headers=self.headers(self.operator)).status_code, 403)
+        removed = self.client.delete(id_path, headers=self.headers(self.admin))
+        self.assertEqual(removed.status_code, 200)
+        self.assertIsNone(removed.json()["logo_version"])
+        self.assertEqual(self.get("/traffic/logo", self.operator).status_code, 204)
+        self.assertEqual(self.get(other_path, self.admin).status_code, 200)

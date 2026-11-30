@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import Image from "next/image"
+import { Maximize, Minimize } from "lucide-react"
 
 import { StyledQrCode } from "@/components/qr-code-display"
 import { api } from "@/lib/api"
@@ -22,6 +23,16 @@ const STALE_AFTER_MISSES = 3
 // within minutes, rare enough not to be disruptive.
 const RELOAD_INTERVAL_MS = 10 * 60 * 1000
 
+function subscribeToFullscreen(onChange: () => void) {
+  document.addEventListener("fullscreenchange", onChange)
+  return () => document.removeEventListener("fullscreenchange", onChange)
+}
+
+function getFullscreenState() {
+  if (!document.fullscreenEnabled) return "unavailable"
+  return document.fullscreenElement ? "active" : "available"
+}
+
 /** Public, login-free front-desk display. No dashboard chrome — this route is
  * outside the auth gate (see Dashboard/proxy.ts) so a kiosk screen can show
  * it without ever signing in. Polls the token and swaps it in place whenever
@@ -29,6 +40,9 @@ const RELOAD_INTERVAL_MS = 10 * 60 * 1000
 export default function KioskQrCodePage() {
   const [qr, setQr] = useState<AttendanceQrToken | null>(null)
   const [misses, setMisses] = useState(0)
+  const [fullscreenError, setFullscreenError] = useState(false)
+  const fullscreen = useSyncExternalStore(subscribeToFullscreen, getFullscreenState, () => "unavailable")
+  const screenRef = useRef<HTMLElement>(null)
   const missesRef = useRef(0)
 
   useEffect(() => watchQr(api.qrDisplay, (data) => {
@@ -41,12 +55,46 @@ export default function KioskQrCodePage() {
   }), [])
 
   useEffect(() => {
-    const id = setInterval(() => window.location.reload(), RELOAD_INTERVAL_MS)
+    const id = setInterval(() => {
+      // A page reload exits browser fullscreen. QR polling can keep running in place.
+      if (!document.fullscreenElement) window.location.reload()
+    }, RELOAD_INTERVAL_MS)
     return () => clearInterval(id)
   }, [])
 
+  async function toggleFullscreen() {
+    const screen = screenRef.current
+    if (!screen) return
+    setFullscreenError(false)
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen()
+      } else {
+        await screen.requestFullscreen({ navigationUI: "hide" })
+      }
+    } catch {
+      setFullscreenError(true)
+    }
+  }
+
   return (
-    <main className={styles.screen}>
+    <main ref={screenRef} className={styles.screen}>
+      {fullscreen !== "unavailable" && (
+        <div className={styles.controls}>
+          <button type="button" className={styles.fullscreenButton} onClick={toggleFullscreen}>
+            {fullscreen === "active" ? (
+              <><Minimize size={16} aria-hidden="true" /> Exit fullscreen</>
+            ) : (
+              <><Maximize size={16} aria-hidden="true" /> Fullscreen</>
+            )}
+          </button>
+          {fullscreenError && (
+            <p className={styles.fullscreenError} role="status">
+              Fullscreen is unavailable here. Use your browser’s fullscreen controls.
+            </p>
+          )}
+        </div>
+      )}
       <div className={`surface-ink ${styles.panel}`}>
         <div className="bg-grid-ink pointer-events-none absolute inset-0" />
 

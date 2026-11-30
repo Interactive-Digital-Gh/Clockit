@@ -1,8 +1,9 @@
 """Agency management. Reads: any admin. Writes: admin-tier roles."""
 
 import uuid
+from hashlib import sha256
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -10,6 +11,7 @@ from ..database import get_db
 from ..deps import get_current_admin, get_current_employee, require_roles
 from ..models import ADMIN_ROLES, VIEW_ALL_ROLES, Agency, Employee
 from ..schemas import AgencyCreate, AgencyOut, AgencyUpdate
+from ..services.agency_logos import logo_response, normalize_logo, read_logo_upload
 
 router = APIRouter(prefix="/agencies", tags=["agencies"])
 
@@ -37,6 +39,48 @@ def get_agency(
     agency = db.get(Agency, agency_id)
     if not agency:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Agency not found")
+    return agency
+
+
+@router.get("/{agency_id}/logo", response_class=Response)
+def agency_logo(
+    agency_id: uuid.UUID, db: Session = Depends(get_db), _=Depends(require_roles(*VIEW_ALL_ROLES))
+):
+    agency = db.get(Agency, agency_id)
+    if agency is None:
+        raise HTTPException(404, "Agency not found")
+    return logo_response(agency.logo_png)
+
+
+@router.put("/{agency_id}/logo", response_model=AgencyOut)
+def upload_agency_logo(
+    agency_id: uuid.UUID,
+    _=Depends(require_roles(*ADMIN_ROLES)),
+    body: bytearray = Depends(read_logo_upload),
+    db: Session = Depends(get_db),
+):
+    agency = db.get(Agency, agency_id)
+    if agency is None:
+        raise HTTPException(404, "Agency not found")
+    png = normalize_logo(body)
+    agency.logo_png = png
+    agency.logo_version = sha256(png).hexdigest()
+    db.commit()
+    db.refresh(agency)
+    return agency
+
+
+@router.delete("/{agency_id}/logo", response_model=AgencyOut)
+def remove_agency_logo(
+    agency_id: uuid.UUID, db: Session = Depends(get_db), _=Depends(require_roles(*ADMIN_ROLES))
+):
+    agency = db.get(Agency, agency_id)
+    if agency is None:
+        raise HTTPException(404, "Agency not found")
+    agency.logo_png = None
+    agency.logo_version = None
+    db.commit()
+    db.refresh(agency)
     return agency
 
 

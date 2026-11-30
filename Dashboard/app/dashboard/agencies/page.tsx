@@ -2,6 +2,8 @@
 
 import { Suspense, useEffect, useState } from "react"
 import { useSearchParams } from "next/navigation"
+import { AgencyLogo } from "@/components/agency-logo"
+import { EditAgencyLogoDialog } from "@/components/edit-agency-logo-dialog"
 import { PageHeader } from "@/components/ui/page-header"
 import { DataTable, type ColumnDef } from "@/components/ui/data-table"
 import { Button } from "@/components/ui/button"
@@ -611,7 +613,16 @@ function AgenciesPageContent() {
   }
 
   const columns: ColumnDef<Agency>[] = [
-    { key: "name", header: "Agency", render: (row) => <span className="font-medium text-foreground">{row.name}</span> },
+    {
+      key: "name",
+      header: "Agency",
+      render: (row) => (
+        <div className="flex items-center gap-2">
+          {row.logo_version && <AgencyLogo key={`${row.id}-${row.logo_version}`} agencyId={row.id} alt="" className="size-8 shrink-0 object-contain" />}
+          <span className="font-medium text-foreground">{row.name}</span>
+        </div>
+      ),
+    },
     { key: "agency_code", header: "Code", render: (row) => row.agency_code ?? "—" },
     { key: "address", header: "Address", render: (row) => row.address ?? "—" },
     {
@@ -651,13 +662,14 @@ function AgenciesPageContent() {
       header: "",
       align: "right",
       render: (row) => (
-        <div className="flex items-center justify-end gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1">
           <EditNetworkConfigDialog
             agency={row}
             onSaved={updateAgencyInList}
             defaultOpen={row.id === configureId}
           />
           <EditLocationDialog agency={row} onSaved={updateAgencyInList} />
+          <EditAgencyLogoDialog agency={row} onSaved={updateAgencyInList} />
           <EditAgencyDialog agency={row} onSaved={updateAgencyInList} />
           <DeleteAgencyDialog
             agency={row}

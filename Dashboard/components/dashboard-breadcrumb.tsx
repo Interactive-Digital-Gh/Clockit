@@ -6,6 +6,8 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "@/co
 const PAGE_LABELS: Record<string, string> = {
   "/dashboard": "Overview",
   "/dashboard/attendance": "Attendance",
+  "/dashboard/me": "My attendance",
+  "/dashboard/traffic": "Traffic",
   "/dashboard/reports": "Reports",
   "/dashboard/employees": "Employees",
   "/dashboard/agencies": "Agencies",

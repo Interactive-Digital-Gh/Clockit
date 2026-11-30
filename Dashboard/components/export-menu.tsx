@@ -20,8 +20,16 @@ interface ExportMenuProps {
   filenamePrefix?: string
 }
 
+type ExportFormat = "csv" | "excel" | "pdf"
+
+const exportOptions = {
+  excel: { label: "Excel", icon: FileSpreadsheet, color: "text-green-600" },
+  pdf: { label: "PDF", icon: File, color: "text-red-600" },
+  csv: { label: "CSV", icon: FileText, color: "text-muted-foreground" },
+}
+
 export function ExportMenu({ records, employees, dateRange, filenamePrefix = "attendance_report" }: ExportMenuProps) {
-  const handleExport = (exportFormat: "csv" | "excel" | "pdf") => {
+  const handleExport = (exportFormat: ExportFormat) => {
     if (records.length === 0 && !employees?.length) {
       toast.error("No data to export", { description: "Adjust your filters to include some records." })
       return
@@ -45,26 +53,35 @@ export function ExportMenu({ records, employees, dateRange, filenamePrefix = "at
     }
   }
 
+  return <ExportOptions formats={["excel", "pdf", "csv"]} onExport={handleExport} />
+}
+
+export function ExportOptions<Format extends ExportFormat>({
+  formats,
+  onExport,
+  disabled,
+}: {
+  formats: Format[]
+  onExport: (format: Format) => void
+  disabled?: boolean
+}) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="outline" className="gap-2" />}>
+      <DropdownMenuTrigger disabled={disabled} render={<Button variant="outline" className="gap-2" />}>
         <Download className="h-4 w-4" />
         Export
         <ChevronDown className="h-4 w-4 opacity-50" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuItem onClick={() => handleExport("excel")} className="gap-2 cursor-pointer">
-          <FileSpreadsheet className="h-4 w-4 text-green-600" />
-          <span>Export as Excel</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => handleExport("pdf")} className="gap-2 cursor-pointer">
-          <File className="h-4 w-4 text-red-600" />
-          <span>Export as PDF</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => handleExport("csv")} className="gap-2 cursor-pointer">
-          <FileText className="h-4 w-4 text-muted-foreground" />
-          <span>Export as CSV</span>
-        </DropdownMenuItem>
+        {formats.map((format) => {
+          const { label, icon: Icon, color } = exportOptions[format]
+          return (
+            <DropdownMenuItem key={format} onClick={() => onExport(format)} className="gap-2 cursor-pointer">
+              <Icon className={`h-4 w-4 ${color}`} />
+              <span>Export as {label}</span>
+            </DropdownMenuItem>
+          )
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   )

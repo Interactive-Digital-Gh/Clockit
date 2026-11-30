@@ -79,6 +79,11 @@ export async function googleSignInEmployee(): Promise<EmployeeRecord | null> {
   };
 }
 
+export async function passwordSignInEmployee(email: string, password: string): Promise<EmployeeRecord> {
+  await api.passwordLoginEmployee(email, password);
+  return api.getMyEmployee();
+}
+
 /**
  * Finish onboarding for the already-signed-in employee: persist name and
  * department server-side. A saved job_title is what marks the account as

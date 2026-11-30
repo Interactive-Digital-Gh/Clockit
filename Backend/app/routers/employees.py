@@ -4,12 +4,20 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ..database import get_db
-from ..deps import get_current_admin, get_current_employee, require_roles
+from ..deps import get_current_employee, require_roles
 from ..models import ADMIN_ROLES, VIEW_ALL_ROLES, Employee
-from ..schemas import EmployeeCreate, EmployeeOut, EmployeeSelfUpdate, EmployeeUpdate
+from ..schemas import (
+    EmployeeCreate,
+    EmployeeOut,
+    EmployeePasswordUpdate,
+    EmployeeSelfUpdate,
+    EmployeeUpdate,
+)
+from ..security import hash_password
 
 router = APIRouter(prefix="/employees", tags=["employees"])
 
@@ -93,14 +101,50 @@ def update_employee(
     db: Session = Depends(get_db),
     _=Depends(require_roles(*ADMIN_ROLES)),
 ):
-    emp = db.get(Employee, employee_id)
+    # Serialize changes to the login email with password provisioning.
+    emp = db.get(Employee, employee_id, with_for_update="email" in body.model_fields_set)
     if not emp:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
     values = body.model_dump(exclude_unset=True)
     if body.work_schedule is not None:
         values["work_schedule"] = body.work_schedule.model_dump(mode="json")
+    if "email" in values:
+        current_email = (emp.email or "").strip().lower()
+        new_email = (values["email"] or "").strip().lower()
+        if new_email != current_email:
+            emp.password_hash = None
     for key, value in values.items():
         setattr(emp, key, value)
     db.commit()
     db.refresh(emp)
     return emp
+
+
+@router.patch("/{employee_id}/password", status_code=status.HTTP_204_NO_CONTENT)
+def set_employee_password(
+    employee_id: uuid.UUID,
+    body: EmployeePasswordUpdate,
+    db: Session = Depends(get_db),
+    _=Depends(require_roles(*ADMIN_ROLES)),
+):
+    password = body.password.get_secret_value()
+    if not 8 <= len(password) <= 256:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Use a password with 8 to 256 characters.")
+    hashed = hash_password(password)
+
+    emp = db.get(Employee, employee_id, with_for_update=True)
+    if not emp:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
+    if not emp.email or not emp.email.strip() or not emp.is_active:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "An active employee with a work email is required.")
+
+    emp.password_hash = hashed
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != "uq_employees_password_email":
+            raise
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Another employee with this email already has a password."
+        ) from exc

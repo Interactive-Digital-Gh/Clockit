@@ -11,9 +11,9 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RootStackParamList } from '../navigation/AppNavigator';
 import { useApp } from '../context/AppContext';
-import { googleSignInEmployee } from '../services/attendanceService';
+import { googleSignInEmployee, passwordSignInEmployee, type EmployeeRecord } from '../services/attendanceService';
+import { ApiError } from '../lib/api';
 import { googleConfigured } from '../lib/googleAuth';
-import { EmployeeRecord } from '../services/attendanceService';
 
 type NavProp = NativeStackNavigationProp<RootStackParamList>;
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
@@ -43,13 +43,13 @@ export default function LoginScreen() {
   const nav = useNavigation<NavProp>();
   const insets = useSafeAreaInsets();
   const { signUp } = useApp();
-  const [loading, setLoading] = useState(false);
+  const [signingIn, setSigningIn] = useState<'google' | 'password' | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [focusedInput, setFocusedInput] = useState<string | null>(null);
 
-  const enterApp = async (emp: EmployeeRecord, fallbackEmail: string, googleName = '') => {
+  const enterApp = async (emp: EmployeeRecord, fallbackEmail: string, method: 'google' | 'password') => {
     const established = !!(emp.emp_id || emp.job_title || emp.agency_id);
     if (established) {
       await signUp({
@@ -61,25 +61,47 @@ export default function LoginScreen() {
         initials: getInitials(emp.name),
       });
     } else {
-      nav.navigate('SignUp', { googleName, googleEmail: emp.email ?? fallbackEmail });
+      nav.navigate('SignUp', { name: emp.name, email: emp.email ?? fallbackEmail, method });
     }
   };
 
   const handleGoogleSignIn = async () => {
-    if (loading) return;
-    setLoading(true);
+    if (signingIn) return;
+    setSigningIn('google');
     try {
       const emp = await googleSignInEmployee();
-      if (emp) await enterApp(emp, emp.email ?? '', emp.name);
+      if (emp) await enterApp(emp, '', 'google');
     } catch (err: any) {
       Alert.alert('Sign in failed', err?.message ?? 'Could not reach the server. Try again.');
     } finally {
-      setLoading(false);
+      setSigningIn(null);
     }
   };
 
-  const handleSignIn = () => {
-    Alert.alert('Not implemented', 'Email sign in is not yet supported. Please continue with Google.');
+  const handleSignIn = async () => {
+    if (signingIn) return;
+    const workEmail = email.trim();
+    if (!workEmail || !password) {
+      Alert.alert('Sign in', 'Enter your work email and password.');
+      return;
+    }
+
+    setSigningIn('password');
+    try {
+      const employee = await passwordSignInEmployee(workEmail, password);
+      setPassword('');
+      await enterApp(employee, workEmail, 'password');
+    } catch (error) {
+      let message = 'Could not sign in. Check your connection and try again.';
+      if (error instanceof ApiError && error.status === 401) {
+        message = 'Invalid email or password.';
+      } else if (error instanceof ApiError && error.status === 422) {
+        message = 'Enter a valid work email address.';
+      }
+      Alert.alert('Sign in failed', message);
+    } finally {
+      setSigningIn(null);
+    }
   };
 
   return (
@@ -116,6 +138,9 @@ export default function LoginScreen() {
             onChangeText={setEmail}
             keyboardType="email-address"
             autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="username"
+            editable={!signingIn}
             onFocus={() => setFocusedInput('email')}
             onBlur={() => setFocusedInput(null)}
           />
@@ -128,6 +153,10 @@ export default function LoginScreen() {
               value={password}
               onChangeText={setPassword}
               secureTextEntry={!showPassword}
+              autoComplete="current-password"
+              returnKeyType="go"
+              onSubmitEditing={handleSignIn}
+              editable={!signingIn}
               onFocus={() => setFocusedInput('password')}
               onBlur={() => setFocusedInput(null)}
             />
@@ -136,33 +165,42 @@ export default function LoginScreen() {
             </TouchableOpacity>
           </View>
 
-          <TouchableOpacity style={styles.signInBtn} onPress={handleSignIn} activeOpacity={0.8}>
-            <Text style={styles.signInBtnText}>Sign in</Text>
+          <TouchableOpacity
+            style={[styles.signInBtn, signingIn && { opacity: 0.6 }]}
+            onPress={handleSignIn}
+            activeOpacity={0.8}
+            disabled={!!signingIn}
+          >
+            {signingIn === 'password' ? <ActivityIndicator color="#FFFFFF" /> : (
+              <Text style={styles.signInBtnText}>Sign in</Text>
+            )}
           </TouchableOpacity>
 
-          <View style={styles.dividerContainer}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>OR</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
           {googleConfigured && (
-            <TouchableOpacity
-              style={[styles.googleBtn, loading && { opacity: 0.6 }]}
-              onPress={handleGoogleSignIn}
-              activeOpacity={0.8}
-              disabled={loading}
-            >
-              {loading ? (
-                <ActivityIndicator color="#1A1A1A" />
-              ) : (
-                <Text style={styles.googleBtnText}>Continue with Google</Text>
-              )}
-            </TouchableOpacity>
+            <>
+              <View style={styles.dividerContainer}>
+                <View style={styles.dividerLine} />
+                <Text style={styles.dividerText}>OR</Text>
+                <View style={styles.dividerLine} />
+              </View>
+              <TouchableOpacity
+                style={[styles.googleBtn, signingIn && { opacity: 0.6 }]}
+                onPress={handleGoogleSignIn}
+                activeOpacity={0.8}
+                disabled={!!signingIn}
+              >
+                {signingIn === 'google' ? <ActivityIndicator color="#1A1A1A" /> : (
+                  <Text style={styles.googleBtnText}>Continue with Google</Text>
+                )}
+              </TouchableOpacity>
+            </>
           )}
 
           <View style={styles.footer}>
-            <TouchableOpacity>
+            <TouchableOpacity onPress={() => Alert.alert(
+              'Reset your password',
+              'Ask your HR or IT team to set a new Clockit mobile password.',
+            )}>
               <Text style={styles.footerText}>Forgot password?</Text>
             </TouchableOpacity>
             <TouchableOpacity>

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from .config import get_settings
 from .database import SessionLocal
 from .models import AdminNotification
-from .routers import agencies, attendance, auth, employees, notifications, profiles, reports
+from .routers import agencies, attendance, auth, employees, issues, notifications, profiles, reports, traffic
 from .services.push import dispatch_notification
 
 settings = get_settings()
@@ -67,7 +67,9 @@ app.include_router(agencies.router)
 app.include_router(attendance.router)
 app.include_router(profiles.router)
 app.include_router(reports.router)
+app.include_router(traffic.router)
 app.include_router(notifications.router)
+app.include_router(issues.router)
 
 
 @app.get("/health", tags=["health"])

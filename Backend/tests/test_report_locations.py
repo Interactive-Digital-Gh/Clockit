@@ -26,7 +26,7 @@ class ReportLocationTests(unittest.TestCase):
 
     def test_renderers_include_roster_and_absence_uses_schedule(self):
         db = MagicMock()
-        db.scalars.side_effect = [Obj(all=lambda: [self.employee()]), Obj(all=lambda: []), []]
+        db.scalars.side_effect = [Obj(all=lambda: [self.employee()]), Obj(all=lambda: []), [], []]
         with patch('app.services.report_email.today_utc', return_value=date(2026,11,11)):
             report = build_report(db, date(2026,11,9), date(2026,11,11))
         self.assertEqual(report.absent_days(report.employees[0]), 2)

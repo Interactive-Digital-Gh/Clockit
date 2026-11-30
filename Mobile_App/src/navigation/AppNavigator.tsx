@@ -21,7 +21,7 @@ import { COLORS } from '../constants/colors';
 
 export type RootStackParamList = {
   Login: undefined;
-  SignUp: { googleName: string; googleEmail: string };
+  SignUp: { name: string; email: string; method: 'google' | 'password' };
   Main: undefined;
   Scanner: undefined;
   Success: { clockInTime: string };

@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { LayoutDashboardIcon, FileText, FileChartLine, UsersRound, Building2, UserCircle2, LogOut, MoreVertical, CalendarClock, QrCode, BellRing } from "lucide-react"
+import { LayoutDashboardIcon, FileText, FileChartLine, UsersRound, Building2, UserCircle2, LogOut, MoreVertical, CalendarClock, QrCode, BellRing, MessageSquareWarning } from "lucide-react"
 import { usePathname, useRouter } from "next/navigation"
 import Link from "next/link"
 import Image from "next/image"
@@ -30,6 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 
+import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { api } from "@/lib/api"
 import { cn, getInitials } from "@/lib/utils"
 import { useProfile } from "@/hooks/use-profile"
@@ -40,6 +41,7 @@ const ROLE_LABELS: Record<Role, string> = {
   it: "IT Administrator",
   hr: "HR Manager",
   front_desk: "Front Desk",
+  traffic: "Traffic",
   employee: "Employee",
 }
 
@@ -60,15 +62,15 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       label: "Personal",
       items: [{ href: "/dashboard/me", label: "My attendance", icon: CalendarClock }],
     })
-    if (profile && VIEW_ALL_ROLES.includes(profile.role)) {
-      groups.push({
-        label: "Tracking",
-        items: [
-          { href: "/dashboard/attendance", label: "Attendance", icon: FileText },
-          { href: "/dashboard/reports", label: "Reports", icon: FileChartLine },
-        ],
-      })
+    const trackingItems = []
+    const canViewAll = profile && VIEW_ALL_ROLES.includes(profile.role)
+    const canViewTraffic = profile?.role === "traffic" || !!profile?.traffic_coverage
+    if (canViewAll) trackingItems.push({ href: "/dashboard/attendance", label: "Attendance", icon: FileText })
+    if (canViewTraffic) {
+      trackingItems.push({ href: "/dashboard/traffic", label: "Traffic", icon: FileText })
     }
+    if (canViewAll || canViewTraffic) trackingItems.push({ href: "/dashboard/reports", label: "Reports", icon: FileChartLine })
+    if (trackingItems.length > 0) groups.push({ label: "Tracking", items: trackingItems })
     const managementItems = []
     if (profile && ADMIN_ROLES.includes(profile.role)) {
       managementItems.push({ href: "/dashboard/employees", label: "Employees", icon: UsersRound })
@@ -169,6 +171,24 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
       <SidebarFooter className="relative z-10 mt-auto border-t border-white/10 p-2">
         <SidebarMenu>
+          {profile && (
+            <SidebarMenuItem>
+              <ReportIssueDialog
+                source="Dashboard"
+                trigger={
+                  <SidebarMenuButton
+                    tooltip="Report an issue"
+                    aria-label="Report an issue"
+                    className="text-white/70 hover:bg-white/10 hover:text-white"
+                    render={<button type="button" />}
+                  >
+                    <MessageSquareWarning aria-hidden="true" />
+                    {!isCollapsed && <span>Report an issue</span>}
+                  </SidebarMenuButton>
+                }
+              />
+            </SidebarMenuItem>
+          )}
           <SidebarMenuItem>
             <DropdownMenu>
               <DropdownMenuTrigger

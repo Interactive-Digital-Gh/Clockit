@@ -4,9 +4,9 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, computed_field, field_validator, model_validator
 
-Role = Literal["super_admin", "it", "hr", "front_desk", "employee"]
+Role = Literal["super_admin", "it", "hr", "front_desk", "employee", "traffic"]
 
 
 class ORMModel(BaseModel):
@@ -25,6 +25,15 @@ class RefreshRequest(BaseModel):
 class PasswordLogin(BaseModel):
     email: EmailStr
     password: str
+
+
+class EmployeePasswordLogin(BaseModel):
+    email: EmailStr
+    password: SecretStr
+
+
+class EmployeePasswordUpdate(BaseModel):
+    password: SecretStr
 
 
 class SetPasswordRequest(BaseModel):
@@ -97,6 +106,7 @@ class AgencyUpdate(BaseModel):
 
 class AgencyOut(ORMModel, AgencyBase):
     id: uuid.UUID
+    logo_version: str | None = None
 
 
 class AgencyRef(ORMModel):
@@ -238,6 +248,38 @@ class ProfileOut(ORMModel):
     has_google: bool
     has_password: bool
 
+    @computed_field
+    @property
+    def is_traffic_mailbox(self) -> bool:
+        from .services.traffic import TRAFFIC_EMAIL
+        return self.email.casefold() == TRAFFIC_EMAIL
+
+
+class TrafficCoverage(BaseModel):
+    start_date: date
+    end_date: date
+
+
+class MyProfileOut(ProfileOut):
+    traffic_coverage: TrafficCoverage | None = None
+
+
+class TrafficDelegationCreate(TrafficCoverage):
+    model_config = ConfigDict(extra="forbid")
+    staff_email: EmailStr
+
+    @model_validator(mode="after")
+    def ordered_dates(self):
+        if self.end_date < self.start_date:
+            raise ValueError("The end date must be on or after the start date.")
+        return self
+
+
+class TrafficDelegationOut(TrafficCoverage):
+    id: uuid.UUID
+    staff_email: str
+    staff_name: str | None
+
 
 # --- Push notifications ------------------------------------------------------
 class PushTokenRegister(BaseModel):
@@ -339,3 +381,71 @@ class EmailReportRequest(BaseModel):
 class EmailReportResult(BaseModel):
     sent: bool
     to: str
+
+
+StaffLocation = Literal["office", "home", "off_site", "client_program", "off"]
+
+
+class StaffWorkDayOut(ORMModel):
+    planned_location: StaffLocation | None = None
+    assignment_detail: str | None = None
+    reconciled_location: StaffLocation | None = None
+    reconciliation_note: str | None = None
+    revision: int = Field(default=0, ge=0)
+
+
+class StaffWorkDayUpdate(StaffWorkDayOut):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    assignment_detail: str | None = Field(default=None, max_length=120)
+    reconciliation_note: str | None = Field(default=None, max_length=500)
+    revision: int = Field(ge=0)
+
+    @field_validator("assignment_detail", "reconciliation_note")
+    @classmethod
+    def empty_to_none(cls, value: str | None) -> str | None:
+        return value or None
+
+    @model_validator(mode="after")
+    def validate_details(self):
+        if self.planned_location == "client_program" and not self.assignment_detail:
+            raise ValueError("Enter the name of the client program.")
+        if self.assignment_detail and not self.planned_location:
+            raise ValueError("Choose a planned location before adding details.")
+        if bool(self.reconciled_location) != bool(self.reconciliation_note):
+            raise ValueError("Choose a reconciled location and enter a reason.")
+        return self
+
+
+class TrafficEmployee(BaseModel):
+    id: uuid.UUID
+    name: str
+    agency: str
+    planned: str
+    location: str
+    schedule_check: str
+    clock_in: datetime | None
+    clock_out: datetime | None
+    status: str | None
+    work_day: StaffWorkDayOut
+
+
+class TrafficDay(BaseModel):
+    day: date
+    employees: list[TrafficEmployee]
+
+
+class TrafficReportEmployee(BaseModel):
+    name: str
+    agency: str
+    on_time: int
+    late: int
+    missing_days: int
+    total_hours: float
+
+
+class TrafficReportSummary(BaseModel):
+    clock_ins: int
+    late_arrivals: int
+    missing_days: int
+    reconciled_days: int
+    employees: list[TrafficReportEmployee]

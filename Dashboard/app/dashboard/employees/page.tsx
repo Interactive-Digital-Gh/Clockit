@@ -12,6 +12,7 @@ import { getInitials } from "@/lib/utils"
 import { RequireRole } from "@/components/require-role"
 import { ADMIN_ROLES, type Agency, type Employee } from "@/lib/types"
 import { EmployeeSchedule } from "@/components/employee-schedule"
+import { SetPasswordButton } from "@/components/set-password-button"
 import { toast } from "sonner"
 
 const UNASSIGNED = "unassigned"
@@ -107,6 +108,19 @@ function EmployeesPageContent() {
       key: "work_schedule",
       header: "Work schedule",
       render: (row) => <EmployeeSchedule employee={row} onSaved={(updated) => setEmployees((current) => current.map((employee) => employee.id === updated.id ? updated : employee))} />,
+    },
+    {
+      key: "mobile_password",
+      header: "Mobile password",
+      render: (row) => row.email && row.is_active ? (
+        <SetPasswordButton
+          email={row.email}
+          label="Set password"
+          maxLength={256}
+          description={<>Set or reset the password <b>{row.email}</b> uses to sign in to the Clockit mobile app.</>}
+          onSave={(password) => api.setEmployeePassword(row.id, password)}
+        />
+      ) : "—",
     },
     {
       key: "is_active",

@@ -22,9 +22,6 @@ export async function setToken(token: string) {
 export async function getToken() {
   return AsyncStorage.getItem(TOKEN_KEY);
 }
-export async function setRefreshToken(token: string) {
-  await AsyncStorage.setItem(REFRESH_KEY, token);
-}
 export async function clearToken() {
   await AsyncStorage.multiRemove([TOKEN_KEY, REFRESH_KEY]);
 }
@@ -52,11 +49,15 @@ async function refreshAccessToken(): Promise<string | null> {
   }
 }
 
-async function apiFetch<T>(path: string, options: RequestInit = {}, isRetry = false): Promise<T> {
+async function apiFetch<T>(
+  path: string,
+  options: RequestInit = {},
+  { authenticated = true, retry = true } = {},
+): Promise<T> {
   if (!API_URL) {
     throw new ApiError('EXPO_PUBLIC_API_URL is not set — point it at the backend.', 0);
   }
-  const token = await getToken();
+  const token = authenticated ? await getToken() : null;
   const res = await fetch(`${API_URL}${path}`, {
     ...options,
     headers: {
@@ -66,11 +67,11 @@ async function apiFetch<T>(path: string, options: RequestInit = {}, isRetry = fa
     },
   });
 
-  if (res.status === 401 && !isRetry && token) {
+  if (res.status === 401 && retry && token) {
     refreshInFlight = refreshInFlight ?? refreshAccessToken();
     const renewed = await refreshInFlight;
     refreshInFlight = null;
-    if (renewed) return apiFetch<T>(path, options, true);
+    if (renewed) return apiFetch<T>(path, options, { retry: false });
   }
 
   if (!res.ok) {
@@ -128,20 +129,35 @@ export interface ApiAttendance {
   verification_source: string;
 }
 
-export const api = {
-  /** Exchange a Google ID token (from native Google Sign-In) for our JWT. */
-  async googleLoginEmployee(idToken: string) {
-    const { access_token, refresh_token } = await apiFetch<{
-      access_token: string;
-      refresh_token?: string;
-    }>('/auth/google/employee', {
-      method: 'POST',
-      body: JSON.stringify({ id_token: idToken }),
-    });
+async function loginEmployee(path: string, credentials: Record<string, string>) {
+  const { access_token, refresh_token } = await apiFetch<{
+    access_token: string;
+    refresh_token?: string;
+  }>(path, {
+    method: 'POST',
+    body: JSON.stringify(credentials),
+  }, { authenticated: false });
+
+  if (refresh_token) {
+    await AsyncStorage.multiSet([[TOKEN_KEY, access_token], [REFRESH_KEY, refresh_token]]);
+  } else {
+    await AsyncStorage.removeItem(REFRESH_KEY);
     await setToken(access_token);
-    if (refresh_token) await setRefreshToken(refresh_token);
-    return access_token;
-  },
+  }
+  return access_token;
+}
+
+export const api = {
+  reportIssue: (details: string) =>
+    apiFetch<void>('/issues', {
+      method: 'POST',
+      body: JSON.stringify({ details, source: 'Mobile app' }),
+    }),
+  /** Exchange a Google ID token (from native Google Sign-In) for our JWT. */
+  googleLoginEmployee: (idToken: string) =>
+    loginEmployee('/auth/google/employee', { id_token: idToken }),
+  passwordLoginEmployee: (email: string, password: string) =>
+    loginEmployee('/auth/login/password/employee', { email, password }),
   /** Active attendance QR token — the scanner validates scans against this. */
   getAttendanceQr: () => apiFetch<{ token: string }>('/attendance/qr/current'),
   getMyEmployee: () => apiFetch<ApiEmployee>('/employees/me'),

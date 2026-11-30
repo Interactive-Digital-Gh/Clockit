@@ -13,9 +13,12 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -27,11 +30,12 @@ from .database import Base
 ROLE_SUPER_ADMIN = "super_admin"
 ROLE_IT = "it"
 ROLE_HR = "hr"
+ROLE_TRAFFIC = "traffic"
 ROLE_FRONT_DESK = "front_desk"
 # Regular staff: dashboard shows only their own attendance. Default for
 # new sign-ups until promoted.
 ROLE_EMPLOYEE = "employee"
-ALL_ROLES = (ROLE_SUPER_ADMIN, ROLE_IT, ROLE_HR, ROLE_FRONT_DESK, ROLE_EMPLOYEE)
+ALL_ROLES = (ROLE_SUPER_ADMIN, ROLE_IT, ROLE_HR, ROLE_FRONT_DESK, ROLE_EMPLOYEE, ROLE_TRAFFIC)
 # Roles allowed to browse other people's attendance/employee data.
 VIEW_ALL_ROLES = (ROLE_SUPER_ADMIN, ROLE_IT, ROLE_HR, ROLE_FRONT_DESK)
 ADMIN_ROLES = (ROLE_SUPER_ADMIN, ROLE_IT, ROLE_HR)
@@ -58,6 +62,9 @@ class Agency(Base):
     longitude: Mapped[float | None] = mapped_column(Numeric(9, 6))
     geofence_radius_m: Mapped[int | None] = mapped_column(Integer, server_default=text("150"))
 
+    logo_png: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    logo_version: Mapped[str | None] = mapped_column(String(64))
+
     employees: Mapped[list["Employee"]] = relationship(back_populates="agency")
 
 
@@ -72,6 +79,7 @@ class Employee(Base):
     emp_id: Mapped[str | None] = mapped_column(String)
     job_title: Mapped[str | None] = mapped_column(String)
     employment_type: Mapped[str | None] = mapped_column(String)
+    agency_assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     work_schedule: Mapped[dict | None] = mapped_column(JSONB)
     date_join: Mapped[date | None] = mapped_column(Date)
     agency_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -81,8 +89,18 @@ class Employee(Base):
     # Linked Google identity ("sub" claim). Null = pre-registered by HR,
     # not yet claimed on first sign-in.
     google_sub: Mapped[str | None] = mapped_column(String, unique=True)
+    password_hash: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_employees_password_email",
+            func.lower(func.trim(email)),
+            unique=True,
+            postgresql_where=password_hash.is_not(None),
+        ),
     )
 
     agency: Mapped["Agency | None"] = relationship(back_populates="employees")
@@ -95,6 +113,24 @@ class Employee(Base):
         from .services.work_schedule import scheduled_mode
         from .services.attendance import today
         return scheduled_mode(self.work_schedule, today())
+
+
+class StaffWorkDay(Base):
+    __tablename__ = "staff_work_days"
+
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    planned_location: Mapped[str | None] = mapped_column(String(24))
+    assignment_detail: Mapped[str | None] = mapped_column(String(120))
+    reconciled_location: Mapped[str | None] = mapped_column(String(24))
+    reconciliation_note: Mapped[str | None] = mapped_column(String(500))
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class AttendanceRecord(Base):
@@ -303,7 +339,29 @@ class Profile(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "role in ('super_admin', 'it', 'hr', 'front_desk', 'employee')",
+            "role in ('super_admin', 'it', 'hr', 'front_desk', 'employee', 'traffic')",
             name="profiles_role_check",
         ),
+    )
+
+
+class TrafficDelegation(Base):
+    """Dated coverage granted by a permanent Traffic profile."""
+
+    __tablename__ = "traffic_delegations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    delegate_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint("start_date <= end_date", name="traffic_delegations_date_order"),
+        CheckConstraint("owner_id <> delegate_id", name="traffic_delegations_distinct_profiles"),
     )

@@ -2,7 +2,7 @@
 // access the dashboard used to do. Auth is a bearer JWT stored in a cookie so
 // both client fetches (below) and the proxy/middleware can read it.
 
-import type { AdminNotification, Agency, AttendanceQrSettings, AttendanceQrToken, AttendanceRecord, Employee, Profile, Role, WorkSchedule } from "@/lib/types"
+import type { AdminNotification, Agency, AttendanceQrSettings, AttendanceQrToken, AttendanceRecord, Employee, Profile, Role, StaffWorkDay, TrafficCoverage, TrafficDelegation, TrafficEmployee, TrafficReportSummary, WorkSchedule } from "@/lib/types"
 
 import { reportDiagnostic } from "@/lib/client-diagnostics"
 
@@ -33,7 +33,7 @@ export class ApiError extends Error {
   }
 }
 
-async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function apiResponse(path: string, options: RequestInit = {}): Promise<Response> {
   const token = getToken()
   const res = await fetch(`${API_URL}${path}`, {
     ...options,
@@ -66,6 +66,11 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
     throw new ApiError(detail ?? res.statusText, res.status)
   }
 
+  return res
+}
+
+async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const res = await apiResponse(path, options)
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
@@ -112,10 +117,12 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ password }),
     }),
+  reportIssue: (details: string, source: "Dashboard" | "Traffic workspace") =>
+    apiFetch<void>("/issues", { method: "POST", body: JSON.stringify({ details, source }) }),
   logout() {
     clearToken()
   },
-  me: () => apiFetch<Profile>("/profiles/me"),
+  me: () => apiFetch<Profile>("/profiles/me", { cache: "no-store" }),
   /** The signed-in user's own attendance (any role). */
   myAttendance: (limit = 60) => apiFetch<AttendanceRecord[]>(`/attendance/my?limit=${limit}`),
   myToday: () => apiFetch<AttendanceRecord | null>("/attendance/my/today"),
@@ -141,6 +148,28 @@ export const api = {
   /** No-auth read of the current QR token, for the public front-desk kiosk display. */
   qrDisplay: () => apiFetch<AttendanceQrToken>("/attendance/qr/display"),
 
+  trafficDay: (day: string) =>
+    apiFetch<{ day: string; employees: TrafficEmployee[] }>(`/traffic/day?${new URLSearchParams({ day })}`, { cache: "no-store" }),
+  trafficDelegations: () => apiFetch<TrafficDelegation[]>("/traffic/delegations", { cache: "no-store" }),
+  delegateTraffic: (body: TrafficCoverage & { staff_email: string }) =>
+    apiFetch<TrafficDelegation>("/traffic/delegations", { method: "POST", body: JSON.stringify(body) }),
+  revokeTrafficDelegation: (id: string) =>
+    apiFetch<void>(`/traffic/delegations/${id}`, { method: "DELETE" }),
+  saveTrafficWorkDay: (day: string, employeeId: string, body: StaffWorkDay) =>
+    apiFetch<StaffWorkDay>(`/traffic/day/${day}/employees/${employeeId}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  async trafficReport(start: string, end: string, format: "csv" | "pdf") {
+    const params = new URLSearchParams({ date_from: start, date_to: end, format })
+    const response = await apiResponse(`/traffic/report?${params}`, { cache: "no-store" })
+    return response.blob()
+  },
+  trafficReportSummary: (start: string, end: string) => {
+    const params = new URLSearchParams({ date_from: start, date_to: end })
+    return apiFetch<TrafficReportSummary>(`/traffic/report/summary?${params}`, { cache: "no-store" })
+  },
+
   // Data
   overview: () => apiFetch<OverviewMetrics>("/reports/overview"),
   /** Server builds the report for the range and emails it (PDF + CSV attached). */
@@ -150,12 +179,30 @@ export const api = {
       body: JSON.stringify(body),
     }),
   employees: () => apiFetch<Employee[]>("/employees"),
+  setEmployeePassword: (id: string, password: string) =>
+    apiFetch<void>(`/employees/${id}/password`, {
+      method: "PATCH",
+      body: JSON.stringify({ password }),
+    }),
   updateEmployee: (id: string, body: { agency_id?: string | null; work_schedule?: WorkSchedule | null }) =>
     apiFetch<Employee>(`/employees/${id}`, {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
   agencies: () => apiFetch<Agency[]>("/agencies"),
+  async agencyLogo(id?: string) {
+    const path = id ? `/agencies/${id}/logo` : "/traffic/logo"
+    const response = await apiResponse(path, { cache: "no-store" })
+    return response.status === 204 ? null : response.blob()
+  },
+  uploadAgencyLogo: (id: string, file: File) =>
+    apiFetch<Agency>(`/agencies/${id}/logo`, {
+      method: "PUT",
+      headers: { "content-type": file.type || "application/octet-stream" },
+      body: file,
+    }),
+  removeAgencyLogo: (id: string) =>
+    apiFetch<Agency>(`/agencies/${id}/logo`, { method: "DELETE" }),
   profiles: () => apiFetch<Profile[]>("/profiles"),
 
   attendance(query: AttendanceQuery = {}) {

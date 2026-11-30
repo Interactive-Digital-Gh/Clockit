@@ -18,7 +18,9 @@ export default function OverviewPage() {
   // attendance; front desk lands on the attendance browser.
   useEffect(() => {
     if (profileLoading || !profile) return
-    if (!ADMIN_ROLES.includes(profile.role)) {
+    if (profile.role === "traffic") {
+      router.replace("/dashboard/traffic")
+    } else if (!ADMIN_ROLES.includes(profile.role)) {
       router.replace(profile.role === "front_desk" ? "/dashboard/attendance" : "/dashboard/me")
     }
   }, [profile, profileLoading, router])

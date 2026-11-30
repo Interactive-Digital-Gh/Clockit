@@ -1,4 +1,5 @@
 from functools import lru_cache
+from uuid import UUID
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -26,6 +27,9 @@ class Settings(BaseSettings):
     # If set (e.g. "interactivedigital.com"), only Google accounts on this
     # domain may sign in. Empty = allow any Google account.
     allowed_email_domain: str = ""
+
+    # Production ID HQ. Other installations explicitly map their own agency IDs.
+    id_traffic_agency_ids: tuple[UUID, ...] = (UUID("a2d85673-11ab-41f5-9fe9-c80cb0100744"),)
 
     # --- Shift rules (mirrors Mobile_App/src/config/attendance.ts) ----------
     shift_start_hour: int = 8

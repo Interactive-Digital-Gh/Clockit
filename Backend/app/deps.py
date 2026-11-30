@@ -1,6 +1,7 @@
 """Auth dependencies: resolve the bearer token into a principal and enforce roles."""
 
 from dataclasses import dataclass
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 from .database import get_db
 from .models import Employee, Profile
 from .security import TYPE_ADMIN, TYPE_EMPLOYEE, decode_token
+from .services.traffic import TRAFFIC_EMAIL
 
 bearer = HTTPBearer(auto_error=True)
 
@@ -25,7 +27,10 @@ def get_principal(
     db: Session = Depends(get_db),
 ) -> Principal:
     payload = decode_token(creds.credentials)
-    subject = payload.get("sub")
+    try:
+        subject = UUID(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid account identifier")
     token_type = payload.get("type")
 
     if token_type == TYPE_EMPLOYEE:
@@ -59,7 +64,7 @@ def require_roles(*roles: str):
     """Dependency factory: admin token whose role is in `roles`."""
 
     def checker(admin: Profile = Depends(get_current_admin)) -> Profile:
-        if admin.role not in roles:
+        if admin.role not in roles or admin.email.casefold() == TRAFFIC_EMAIL:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 f"Requires one of roles: {', '.join(roles)}",

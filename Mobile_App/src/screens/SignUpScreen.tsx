@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { HugeiconsIcon } from '@hugeicons/react-native';
-import { GoogleIcon, CheckmarkCircle01Icon } from '@hugeicons/core-free-icons';
+import { GoogleIcon, Mail01Icon, CheckmarkCircle01Icon } from '@hugeicons/core-free-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useRoute, RouteProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -30,7 +30,7 @@ export default function SignUpScreen() {
   const insets = useSafeAreaInsets();
   const { signUp } = useApp();
 
-  const [name, setName] = useState(route.params.googleName);
+  const [name, setName] = useState(route.params.name);
   const [department, setDepartment] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -40,15 +40,13 @@ export default function SignUpScreen() {
     if (!canSubmit || saving) return;
     setSaving(true);
     try {
-      // Already signed in (Google or dev) when this screen shows — just
-      // persist the profile. Saving the department is what marks the account
-      // as onboarded so future sign-ins skip this screen.
+      // Saving the department marks the account as onboarded for future sign-ins.
       const employee = await completeOnboarding(name.trim(), department);
       await signUp({
         id: employee.id,
         agencyId: employee.agency_id,
         name: name.trim(),
-        email: employee.email ?? route.params.googleEmail,
+        email: employee.email ?? route.params.email,
         department: employee.job_title ?? department,
         initials: getInitials(name.trim()),
       });
@@ -87,13 +85,12 @@ export default function SignUpScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Google verified pill */}
         <View style={styles.emailPill}>
           <View style={styles.emailIconWrap}>
-            <HugeiconsIcon icon={GoogleIcon} size={14} color="#4338CA" />
+            <HugeiconsIcon icon={route.params.method === 'google' ? GoogleIcon : Mail01Icon} size={14} color="#4338CA" />
           </View>
           <Text style={styles.emailText} numberOfLines={1}>
-            {route.params.googleEmail}
+            {route.params.email}
           </Text>
           <HugeiconsIcon icon={CheckmarkCircle01Icon} size={16} color={COLORS.green} />
         </View>
@@ -168,7 +165,7 @@ const styles = StyleSheet.create({
   },
   cardContent: { paddingHorizontal: 24, paddingTop: 48 },
 
-  /* Google verified pill */
+  /* Account email */
   emailPill: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
     backgroundColor: '#F8F9FC', borderWidth: 1.5, borderColor: COLORS.border,
