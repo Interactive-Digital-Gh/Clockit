@@ -1,6 +1,8 @@
 from functools import lru_cache
+from typing import Literal
 from uuid import UUID
 
+from pydantic import EmailStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -55,6 +57,9 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_from: str = ""
+
+    # Confirmed Group HR recipient for attendance requests from Report an issue.
+    group_hr_email: EmailStr | Literal[""] = ""
 
     # Shared secret for the scheduled weekly-report trigger endpoint
     # (POST /reports/email/weekly, called by a systemd timer via curl).

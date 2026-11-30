@@ -8,6 +8,8 @@ const API_URL = process.env.EXPO_PUBLIC_API_URL ?? '';
 const TOKEN_KEY = '@attendance:token';
 const REFRESH_KEY = '@attendance:refresh_token';
 
+export type IssueCategory = 'technical' | 'missed_scan' | 'late_arrival' | 'time_correction';
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -148,10 +150,11 @@ async function loginEmployee(path: string, credentials: Record<string, string>) 
 }
 
 export const api = {
-  reportIssue: (details: string) =>
+  issueOptions: () => apiFetch<{ attendance_available: boolean }>('/issues/options', { cache: 'no-store' }),
+  reportIssue: (details: string, category: IssueCategory) =>
     apiFetch<void>('/issues', {
       method: 'POST',
-      body: JSON.stringify({ details, source: 'Mobile app' }),
+      body: JSON.stringify({ details, source: 'Mobile app', category: category === 'technical' ? undefined : category }),
     }),
   /** Exchange a Google ID token (from native Google Sign-In) for our JWT. */
   googleLoginEmployee: (idToken: string) =>

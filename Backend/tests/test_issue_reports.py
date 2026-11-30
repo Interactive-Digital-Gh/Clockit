@@ -78,6 +78,39 @@ class IssueReportTests(unittest.TestCase):
             response = self.client.post("/issues", json={"details": "Example", "source": "Dashboard"})
             self.assertEqual(response.status_code, 502)
 
+    def test_attendance_requests_are_disabled_until_group_hr_is_configured(self):
+        self.assertIn(self.client.get("/issues/options").status_code, (401, 403))
+        app.dependency_overrides[get_principal] = lambda: Principal(
+            type="admin", profile=SimpleNamespace(full_name="Tester", email="tester@example.org")
+        )
+        with patch.object(issues.get_settings(), "group_hr_email", ""), patch.object(issues, "send_email") as send:
+            options = self.client.get("/issues/options")
+            self.assertEqual(options.json(), {"attendance_available": False})
+            self.assertIn("no-store", options.headers["cache-control"])
+            response = self.client.post("/issues", json={
+                "category": "time_correction", "details": "Shift details", "source": "Dashboard",
+            })
+            self.assertEqual(response.status_code, 503)
+            send.assert_not_called()
+
+    def test_attendance_requests_go_only_to_group_hr(self):
+        app.dependency_overrides[get_principal] = lambda: Principal(
+            type="employee", employee=SimpleNamespace(name="Mobile Tester", email="mobile@example.org")
+        )
+        with patch.object(issues.get_settings(), "group_hr_email", "group.hr@example.org"):
+            self.assertEqual(self.client.get("/issues/options").json(), {"attendance_available": True})
+            cases = {"missed_scan": "Missed scan", "late_arrival": "Late arrival", "time_correction": "Time correction"}
+            for category, label in cases.items():
+                with self.subTest(category=category), patch.object(issues, "send_email", return_value=True) as send:
+                    response = self.client.post("/issues", json={
+                        "category": category, "details": "Shift details", "source": "Mobile app",
+                    })
+                    self.assertEqual(response.status_code, 204, response.text)
+                    self.assertEqual(send.call_args.kwargs["to"], "group.hr@example.org")
+                    self.assertIn(label, send.call_args.kwargs["subject"])
+                    self.assertIn("mobile@example.org", send.call_args.kwargs["body"])
+                    self.assertIn(label.upper(), send.call_args.kwargs["html"])
+
 
 class IssueMailDeliveryTests(unittest.TestCase):
     def test_delivery_waits_for_every_recipient(self):

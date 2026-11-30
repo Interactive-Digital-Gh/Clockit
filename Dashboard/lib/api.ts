@@ -11,6 +11,8 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010"
 export const TOKEN_COOKIE = "clockit_token"
 const TOKEN_MAX_AGE = 60 * 60 * 12 // 12h, matches backend access token
 
+export type IssueCategory = "technical" | "missed_scan" | "late_arrival" | "time_correction"
+
 export function setToken(token: string) {
   document.cookie = `${TOKEN_COOKIE}=${encodeURIComponent(token)}; path=/; max-age=${TOKEN_MAX_AGE}; samesite=lax`
 }
@@ -117,8 +119,12 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ password }),
     }),
-  reportIssue: (details: string, source: "Dashboard" | "Traffic workspace") =>
-    apiFetch<void>("/issues", { method: "POST", body: JSON.stringify({ details, source }) }),
+  issueOptions: () => apiFetch<{ attendance_available: boolean }>("/issues/options", { cache: "no-store" }),
+  reportIssue: (details: string, source: "Dashboard" | "Traffic workspace", category: IssueCategory) =>
+    apiFetch<void>("/issues", {
+      method: "POST",
+      body: JSON.stringify({ details, source, category: category === "technical" ? undefined : category }),
+    }),
   logout() {
     clearToken()
   },

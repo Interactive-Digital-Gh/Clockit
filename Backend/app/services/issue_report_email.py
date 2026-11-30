@@ -93,6 +93,8 @@ def render_issue_email(
     reference: str,
     brand: ReportBrand,
     app_url: str,
+    *,
+    category: str | None = None,
 ) -> tuple[str, dict[str, bytes]]:
     images = {CLOCKIT_MARK: (ASSETS / "clockit-mark.png").read_bytes()}
     if brand.png:
@@ -107,6 +109,8 @@ def render_issue_email(
     report_text = escape(details.replace("\r\n", "\n").replace("\r", "\n")).replace("\n", "<br>")
     dashboard = escape(app_url.rstrip("/") + "/dashboard")
     company_header = _company_header(brand)
+    heading = "Attendance request" if category else "New issue report"
+    details_label = escape(category.upper()) if category else "REPORT DETAILS"
 
     html = f"""<!doctype html>
 <html lang="en">
@@ -136,13 +140,13 @@ def render_issue_email(
       </td>
     </tr></table></td>{company_header}</tr>
   </table>
-  <h1 class="title" style="color:#FFFFFF;font-size:46px;line-height:49px;letter-spacing:-2px;margin:26px 0 0;font-weight:700;">New issue report<span style="color:#FF657D;">.</span></h1>
+  <h1 class="title" style="color:#FFFFFF;font-size:46px;line-height:49px;letter-spacing:-2px;margin:26px 0 0;font-weight:700;">{heading}<span style="color:#FF657D;">.</span></h1>
 </td></tr>
 <tr><td class="inset" style="padding:28px 32px 25px;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#FAF5EF"
     style="border-left:4px solid #C8102E;border-radius:0 11px 11px 0;table-layout:fixed;"><tr>
     <td style="padding:20px 19px;">
-      <p style="margin:0 0 9px;color:#9C1831;font-size:11px;line-height:15px;font-weight:700;letter-spacing:1.3px;">REPORT DETAILS</p>
+      <p style="margin:0 0 9px;color:#9C1831;font-size:11px;line-height:15px;font-weight:700;letter-spacing:1.3px;">{details_label}</p>
       <div style="font-size:17px;line-height:25px;color:#211916;overflow-wrap:anywhere;word-wrap:break-word;">{report_text}</div>
     </td>
   </tr></table>

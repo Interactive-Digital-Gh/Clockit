@@ -1,15 +1,20 @@
-import React, { useState } from 'react';
-import { ActivityIndicator, Alert, View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet, Linking } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
 import { HugeiconsIcon } from '@hugeicons/react-native';
-import { ArrowLeft01Icon, ArrowUp01Icon, ArrowDown01Icon, Mail01Icon, LinkSquare01Icon } from '@hugeicons/core-free-icons';
+import { ArrowLeft01Icon, ArrowUp01Icon, ArrowDown01Icon, Mail01Icon } from '@hugeicons/core-free-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { COLORS } from '../constants/colors';
-import { api } from '../lib/api';
+import { api, type IssueCategory } from '../lib/api';
 
 const APP_VERSION = '1.0.0';
-const HR_EMAIL = 'hr@interactivedigital.com';
+const ISSUE_OPTIONS: { category: IssueCategory; label: string }[] = [
+  { category: 'technical', label: 'Technical issue or feedback' },
+  { category: 'missed_scan', label: 'Missed scan' },
+  { category: 'late_arrival', label: 'Late arrival' },
+  { category: 'time_correction', label: 'Time correction' },
+];
 
 const FAQ = [
   {
@@ -18,7 +23,7 @@ const FAQ = [
   },
   {
     q: 'What if I forget to clock out?',
-    a: 'Contact HR or your manager to correct your attendance record.',
+    a: 'Open Report an issue and choose Time correction to send a request to Group HR.',
   },
   {
     q: 'My clock-in failed. What should I do?',
@@ -59,19 +64,34 @@ export default function HelpSupportScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const [showIssueForm, setShowIssueForm] = useState(false);
-  const [details, setDetails] = useState('');
+  const [category, setCategory] = useState<IssueCategory>('technical');
+  const [drafts, setDrafts] = useState({ tech: '', hr: '' });
+  const [hrAvailable, setHrAvailable] = useState<boolean | null>(null);
   const [sending, setSending] = useState(false);
   const [issueError, setIssueError] = useState('');
+  const attendance = category !== 'technical';
+  const destination = attendance ? 'hr' : 'tech';
+  const details = drafts[destination];
+  const canSend = !sending && !!details.trim() && (!attendance || hrAvailable === true);
+
+  useEffect(() => {
+    if (!showIssueForm) return;
+    let current = true;
+    api.issueOptions()
+      .then((options) => { if (current) setHrAvailable(options.attendance_available); })
+      .catch(() => { if (current) setHrAvailable(false); });
+    return () => { current = false; };
+  }, [showIssueForm]);
 
   async function sendReport() {
-    if (sending || !details.trim()) return;
+    if (!canSend) return;
     setSending(true);
     setIssueError('');
     try {
-      await api.reportIssue(details.trim());
-      setDetails('');
+      await api.reportIssue(details.trim(), category);
+      setDrafts((current) => ({ ...current, [destination]: '' }));
       setShowIssueForm(false);
-      Alert.alert('Issue report sent');
+      Alert.alert(attendance ? 'Attendance request sent to Group HR' : 'Issue report sent');
     } catch (reason) {
       setIssueError(reason instanceof Error ? reason.message : 'Couldn’t send the report. Try again.');
     } finally {
@@ -110,7 +130,13 @@ export default function HelpSupportScreen() {
         <View style={styles.card}>
           <TouchableOpacity
             style={styles.contactRow}
-            onPress={() => setShowIssueForm((visible) => !visible)}
+            onPress={() => {
+              if (!showIssueForm) {
+                setHrAvailable(null);
+                setIssueError('');
+              }
+              setShowIssueForm(!showIssueForm);
+            }}
             activeOpacity={0.75}
             accessibilityRole="button"
             accessibilityState={{ expanded: showIssueForm, disabled: sending }}
@@ -124,14 +150,45 @@ export default function HelpSupportScreen() {
           </TouchableOpacity>
           {showIssueForm && (
             <View style={styles.issueForm}>
+              <Text style={styles.issueLabel}>Issue type</Text>
+              <View accessibilityRole="radiogroup" style={styles.issueCategories}>
+                {ISSUE_OPTIONS.map((option) => {
+                  const selected = option.category === category;
+                  return (
+                    <TouchableOpacity
+                      key={option.category}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected, disabled: sending }}
+                      disabled={sending}
+                      onPress={() => {
+                        setCategory(option.category);
+                        setIssueError('');
+                      }}
+                      style={[styles.issueCategory, selected && styles.issueCategorySelected]}
+                    >
+                      <Text style={[styles.issueCategoryLabel, selected && styles.issueCategoryLabelSelected]}>{option.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              {attendance && (
+                <View style={styles.issueGuidance}>
+                  <Text style={styles.issueHint}>Include the shift date, expected and actual times, work location, and what happened.</Text>
+                  <Text accessibilityLiveRegion="polite" style={styles.issueHint}>
+                    {hrAvailable === true ? 'This request goes to Group HR.'
+                      : hrAvailable === null ? 'Checking Group HR reporting availability…'
+                      : 'Group HR reporting is awaiting a confirmed email address.'}
+                  </Text>
+                </View>
+              )}
               <Text style={styles.issueLabel}>Details</Text>
               <TextInput
                 accessibilityLabel="Issue details"
-                placeholder="Describe an error, issue, or suggested change."
+                placeholder={attendance ? 'Describe the attendance correction.' : 'Describe an error, issue, or suggested change.'}
                 placeholderTextColor={COLORS.muted}
                 style={styles.issueInput}
                 value={details}
-                onChangeText={setDetails}
+                onChangeText={(value) => setDrafts((current) => ({ ...current, [destination]: value }))}
                 editable={!sending}
                 maxLength={3000}
                 multiline
@@ -139,30 +196,15 @@ export default function HelpSupportScreen() {
               {issueError ? <Text accessibilityRole="alert" style={styles.issueError}>{issueError}</Text> : null}
               <TouchableOpacity
                 accessibilityRole="button"
-                accessibilityState={{ disabled: sending || !details.trim() }}
-                style={[styles.issueSubmit, (sending || !details.trim()) && styles.issueSubmitDisabled]}
-                disabled={sending || !details.trim()}
+                accessibilityState={{ disabled: !canSend }}
+                style={[styles.issueSubmit, !canSend && styles.issueSubmitDisabled]}
+                disabled={!canSend}
                 onPress={sendReport}
               >
-                {sending ? <ActivityIndicator color="#fff" /> : <Text style={styles.issueSubmitLabel}>Send report</Text>}
+                {sending ? <ActivityIndicator color="#fff" /> : <Text style={styles.issueSubmitLabel}>{attendance ? 'Send to Group HR' : 'Send report'}</Text>}
               </TouchableOpacity>
             </View>
           )}
-          <View style={styles.divider} />
-          <TouchableOpacity
-            style={styles.contactRow}
-            onPress={() => Linking.openURL(`mailto:${HR_EMAIL}?subject=Clockit Support`)}
-            activeOpacity={0.75}
-          >
-            <View style={styles.iconWrap}>
-              <HugeiconsIcon icon={Mail01Icon} size={18} color={COLORS.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.contactLabel}>Email HR</Text>
-              <Text style={styles.contactSub}>{HR_EMAIL}</Text>
-            </View>
-            <HugeiconsIcon icon={LinkSquare01Icon} size={16} color={COLORS.muted} />
-          </TouchableOpacity>
         </View>
 
         <View style={styles.versionBlock}>
@@ -199,6 +241,13 @@ const styles = StyleSheet.create({
   contactLabel: { fontSize: 15, fontFamily: 'PlusJakartaSans_600SemiBold', color: COLORS.dark, marginBottom: 2 },
   issueForm: { gap: 8, paddingBottom: 16 },
   issueLabel: { fontSize: 13, fontFamily: 'PlusJakartaSans_600SemiBold', color: COLORS.dark },
+  issueCategories: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  issueCategory: { justifyContent: 'center', minHeight: 44, borderRadius: 11, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: 10 },
+  issueCategorySelected: { borderColor: COLORS.primary, backgroundColor: COLORS.primaryLight },
+  issueCategoryLabel: { fontSize: 13, fontFamily: 'PlusJakartaSans_600SemiBold', color: COLORS.dark },
+  issueCategoryLabelSelected: { color: COLORS.primary },
+  issueGuidance: { gap: 4 },
+  issueHint: { fontSize: 13, lineHeight: 19, color: COLORS.muted },
   issueInput: {
     minHeight: 96, borderWidth: 1, borderColor: COLORS.border, borderRadius: 11,
     padding: 12, textAlignVertical: 'top', color: COLORS.dark, fontFamily: 'PlusJakartaSans_400Regular',
@@ -210,7 +259,6 @@ const styles = StyleSheet.create({
   },
   issueSubmitDisabled: { opacity: 0.5 },
   issueSubmitLabel: { color: '#fff', fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14 },
-  contactSub: { fontSize: 12, fontFamily: 'JetBrainsMono_400Regular', color: COLORS.muted },
   versionBlock: { alignItems: 'center', paddingVertical: 24, gap: 4 },
   versionLabel: { fontSize: 14, fontFamily: 'PlusJakartaSans_700Bold', color: COLORS.dark },
   versionNumber: { fontSize: 13, fontFamily: 'JetBrainsMono_400Regular', color: COLORS.muted },
