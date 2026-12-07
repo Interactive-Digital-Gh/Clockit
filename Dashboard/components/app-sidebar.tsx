@@ -4,10 +4,10 @@ import * as React from "react"
 import {
   BarChart3,
   Calendar,
-  CalendarClock,
   CalendarDays,
   ChevronRight,
   ChevronsUpDown,
+  Clock,
   Home,
   LayoutGrid,
   LogOut,
@@ -81,7 +81,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
     const main: NavItem[] = []
     if (isAdmin) main.push({ href: "/dashboard", label: "Overview", icon: LayoutGrid })
-    else if (profile.role === "front_desk") main.push({ href: "/dashboard", label: "Today", icon: Home })
+    else if (profile.role === "front_desk" || profile.role === "employee") main.push({ href: "/dashboard", label: "Today", icon: Home })
     if (canViewAll) main.push({ href: "/dashboard/attendance", label: "Attendance", icon: Calendar })
     if (canViewTraffic) {
       // Staff covering Traffic keep their own "Today"; the Traffic manager's home is this one.
@@ -91,8 +91,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       main.push({ href: "/dashboard/traffic/schedules", label: "WFH schedules", icon: CalendarDays })
     }
     if (canViewAll || canViewTraffic) main.push({ href: "/dashboard/reports", label: "Reports", icon: BarChart3 })
-    // Everyone keeps their own attendance and clock-in, whatever else they can see.
-    main.push({ href: "/dashboard/me", label: "My attendance", icon: CalendarClock })
+    // Everyone keeps their own attendance, whatever else they can see.
+    main.push({ href: "/dashboard/me", label: "My attendance", icon: Clock })
 
     const management: NavItem[] = []
     if (isAdmin) {
