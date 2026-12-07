@@ -26,12 +26,12 @@ export function SearchInput({
 
   return (
     <div className={cn("relative flex-1 max-w-sm", containerClassName)}>
-      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+      <Search className="pointer-events-none absolute top-1/2 left-4 z-10 size-[18px] -translate-y-1/2 text-ink-tertiary" />
       <Input
         id={inputId}
         placeholder={placeholder}
         className={cn(
-          "pl-9 bg-background border-input focus:ring-1 focus:ring-primary h-10",
+          "h-11 rounded-full border-line bg-card pl-11 text-sm shadow-control placeholder:text-ink-tertiary",
           showShortcutHint && "pr-12",
           className
         )}

@@ -1,237 +1,494 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import { format } from "date-fns"
-import { CalendarIcon } from "lucide-react"
+import { Suspense, useMemo, useState } from "react"
+import { useSearchParams } from "next/navigation"
+import { addDays, format, isSameDay } from "date-fns"
+import { Calendar, ChevronRight, Megaphone, X } from "lucide-react"
+
 import { PageHeader } from "@/components/ui/page-header"
 import { SearchInput } from "@/components/ui/search-input"
-import { DataTable, useTableSort, type ColumnDef } from "@/components/ui/data-table"
-import { StatusBadge } from "@/components/ui/status-badge"
 import { Button } from "@/components/ui/button"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Calendar } from "@/components/ui/calendar"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { AgencyPill } from "@/components/agency-pill"
+import {
+  FilterChip,
+  InitialsAvatar,
+  Pager,
+  PeriodStepper,
+  PersonCell,
+  SectionCard,
+  SectionHeader,
+  TONE_CLASS,
+  type Tone,
+} from "@/components/ui/section-card"
 import { ExportMenu } from "@/components/export-menu"
-import { LocationBadge, SessionDetails } from "@/components/session-details"
-import { api } from "@/lib/api"
-import { formatDate, formatTime, formatHours, cn } from "@/lib/utils"
-import { VIEW_ALL_ROLES, type AttendanceRecord, type Agency } from "@/lib/types"
+import { LOCATION_TITLE } from "@/components/session-details"
 import { RequireRole } from "@/components/require-role"
+import { useAttendanceRange, useEmployees } from "@/hooks/use-attendance"
+import {
+  SHIFT_START_LABEL,
+  SHIFT_START_MINUTES,
+  agencyOptions,
+  average,
+  buildWeekRows,
+  clockOf,
+  countWord,
+  dateKey,
+  employeeDetail,
+  formatClock,
+  minutesOfDay,
+  sessionsOf,
+  weekLabel,
+  wholeHours,
+  workWeek,
+  type WeekRow,
+} from "@/lib/attendance-insights"
+import { cn, pluralize } from "@/lib/utils"
+import { VIEW_ALL_ROLES, type AttendanceRecord } from "@/lib/types"
 
-type SortKey = "name" | "clockInTime" | "status" | "totalHours"
-type StatusFilter = "all" | "present" | "late"
+const PAGE_SIZE = 8
 
-const STATUS_LABELS: Record<StatusFilter, string> = {
-  all: "All statuses",
-  present: "On time",
-  late: "Late",
-}
-
-function rangeStartDefault(): Date {
-  const d = new Date()
-  d.setDate(d.getDate() - 30)
-  return d
-}
+type Filter = "everyone" | "late" | "absent"
 
 export default function AttendancePage() {
   return (
     <RequireRole allowed={VIEW_ALL_ROLES}>
-      <AttendancePageContent />
+      {/* Suspense: useSearchParams needs it during static prerender */}
+      <Suspense>
+        <AttendancePageContent />
+      </Suspense>
     </RequireRole>
   )
 }
 
 function AttendancePageContent() {
-  const [dateRange, setDateRange] = useState<{ start: Date; end: Date }>({
-    start: rangeStartDefault(),
-    end: new Date(),
-  })
-  const [agencies, setAgencies] = useState<Agency[]>([])
-  const [agencyFilter, setAgencyFilter] = useState<string>("all")
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
+  const [now] = useState(() => new Date())
+  const [anchor, setAnchor] = useState(now)
+  const [agencyFilter, setAgencyFilter] = useState("all")
+  const [filter, setFilter] = useState<Filter>("everyone")
   const [search, setSearch] = useState("")
-  const [records, setRecords] = useState<AttendanceRecord[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [page, setPage] = useState(1)
+  // Today's "See their week" links here with ?person=<id>.
+  const [selectedId, setSelectedId] = useState<string | null>(useSearchParams().get("person"))
 
-  const { sortKey, sortOrder, toggleSort } = useTableSort<SortKey>("clockInTime", "desc")
+  const week = useMemo(() => workWeek(anchor), [anchor])
+  const weekEnd = addDays(week[0], 6)
+  const isCurrentWeek = isSameDay(week[0], workWeek(now)[0])
 
-  useEffect(() => {
-    let cancelled = false
-    api.agencies().then((data) => {
-      if (!cancelled) setAgencies(data)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  const { employees, isLoading: employeesLoading } = useEmployees()
+  const { records, isLoading: recordsLoading } = useAttendanceRange(dateKey(week[0]), dateKey(weekEnd))
+  const isLoading = employeesLoading || recordsLoading
 
-  useEffect(() => {
-    let cancelled = false
-    api
-      .attendance({
-        date_from: format(dateRange.start, "yyyy-MM-dd"),
-        date_to: format(dateRange.end, "yyyy-MM-dd"),
-      })
-      .then((data) => {
-        if (!cancelled) setRecords(data)
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [dateRange.start, dateRange.end])
+  const agencies = useMemo(() => agencyOptions(employees), [employees])
+  const agencyName = agencyFilter === "all" ? "All agencies" : (agencies.find(([id]) => id === agencyFilter)?.[1] ?? "All agencies")
 
-  const filtered = useMemo(() => {
-    let rows = records
-    if (agencyFilter !== "all") rows = rows.filter((r) => r.employee?.agency?.id === agencyFilter)
-    if (statusFilter !== "all") rows = rows.filter((r) => r.status === statusFilter)
+  const allRows = useMemo(() => buildWeekRows(employees, records, week, now), [employees, records, week, now])
+  const scopedRows = useMemo(
+    () => (agencyFilter === "all" ? allRows : allRows.filter((r) => r.employee.agency?.id === agencyFilter)),
+    [allRows, agencyFilter]
+  )
+  const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (q) rows = rows.filter((r) => (r.employee?.name ?? "").toLowerCase().includes(q))
-
-    const sorted = [...rows]
-    sorted.sort((a, b) => {
-      let aVal: string | number, bVal: string | number
-      switch (sortKey) {
-        case "name":
-          aVal = a.employee?.name ?? ""
-          bVal = b.employee?.name ?? ""
-          break
-        case "clockInTime":
-          aVal = a.clock_in_time ? new Date(a.clock_in_time).getTime() : 0
-          bVal = b.clock_in_time ? new Date(b.clock_in_time).getTime() : 0
-          break
-        case "totalHours":
-          aVal = a.total_hours ?? 0
-          bVal = b.total_hours ?? 0
-          break
-        case "status":
-          aVal = a.status
-          bVal = b.status
-          break
-        default:
-          return 0
-      }
-      if (aVal < bVal) return sortOrder === "asc" ? -1 : 1
-      if (aVal > bVal) return sortOrder === "asc" ? 1 : -1
-      return 0
+    return scopedRows.filter((row) => {
+      if (filter === "late" && row.late === 0) return false
+      if (filter === "absent" && row.absent === 0) return false
+      return !q || row.employee.name.toLowerCase().includes(q)
     })
-    return sorted
-  }, [records, agencyFilter, statusFilter, search, sortKey, sortOrder])
+  }, [scopedRows, filter, search])
 
-  const columns: ColumnDef<AttendanceRecord>[] = [
-    { key: "date", header: "Date", render: (row) => formatDate(row.date) },
-    { key: "name", header: "Employee", sortable: true, render: (row) => row.employee?.name ?? "—" },
-    { key: "agency", header: "Agency", render: (row) => row.employee?.agency?.name ?? "—" },
-    { key: "clockInTime", header: "Clock in", sortable: true, render: (row) => formatTime(row.clock_in_time) },
-    { key: "clock_out", header: "Clock out", render: (row) => formatTime(row.clock_out_time) },
-    {
-      key: "location",
-      header: "Location",
-      render: (row) => (
-        <LocationBadge locationVerified={row.location_verified} verificationSource={row.verification_source} />
-      ),
-    },
-    { key: "totalHours", header: "Hours", sortable: true, align: "right", render: (row) => formatHours(row.total_hours) },
-    { key: "status", header: "Status", sortable: true, align: "right", render: (row) => <StatusBadge status={row.status} variant="pill" /> },
-  ]
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const pageRows = visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+
+  const selected = selectedId ? (allRows.find((r) => r.employee.id === selectedId) ?? null) : null
+  const isOpen = !!selected
+
+  const exportRecords = useMemo(() => {
+    const ids = new Set(visible.map((r) => r.employee.id))
+    return records.filter((r) => ids.has(r.employee_id))
+  }, [records, visible])
+  const exportRoster = useMemo(() => visible.map((r) => r.employee), [visible])
+
+  const resetPage = <T,>(setter: (value: T) => void) => (value: T) => {
+    setter(value)
+    setPage(1)
+  }
+  const step = (days: number) => {
+    setAnchor((prev) => addDays(prev, days))
+    setPage(1)
+  }
 
   return (
-    <div className="space-y-6">
-      <PageHeader title="Attendance" description="Clock-in and clock-out records across all employees.">
-        <ExportMenu records={filtered} dateRange={dateRange} filenamePrefix="attendance" />
-      </PageHeader>
-
-      <div className="flex items-center gap-3 flex-wrap">
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title="Attendance"
+        description={`${agencyName} · ${scopedRows.length} ${pluralize(scopedRows.length, "person", "people")}`}
+        className="pb-1"
+      >
+        <AgencyPill value={agencyFilter} onChange={resetPage(setAgencyFilter)} agencies={agencies} />
+        <ExportMenu
+          records={exportRecords}
+          employees={exportRoster}
+          dateRange={{ start: week[0], end: weekEnd }}
+          filenamePrefix="attendance"
+          size="lg"
+        />
         <SearchInput
           inputId="attendance-search"
-          placeholder="Search by employee name…"
+          placeholder="Quick search"
+          aria-label="Search people by name"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => resetPage(setSearch)(e.target.value)}
+          containerClassName="w-full flex-none sm:w-[280px]"
         />
+      </PageHeader>
 
-        <Popover>
-          <PopoverTrigger
-            render={
-              <Button
-                variant="outline"
-                className={cn("w-[150px] justify-start text-left font-normal")}
+      <div className={cn("grid items-start gap-4", isOpen && "xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]")}>
+        <SectionCard>
+          <div className="px-6 pt-6">
+            <SectionHeader icon={Calendar} title={isCurrentWeek ? "This week" : `Week of ${format(week[0], "d MMMM")}`}>
+              <PeriodStepper
+                label={weekLabel(week)}
+                onPrevious={() => step(-7)}
+                onNext={() => step(7)}
+                nextDisabled={isCurrentWeek}
+                className="w-[196px]"
               />
-            }
+            </SectionHeader>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-4 pb-4">
+              <div className="flex flex-wrap gap-2">
+                <FilterChip active={filter === "everyone"} onClick={() => resetPage(setFilter)("everyone")}>
+                  Everyone
+                </FilterChip>
+                <FilterChip active={filter === "late"} onClick={() => resetPage(setFilter)("late")}>
+                  Late this week
+                </FilterChip>
+                <FilterChip active={filter === "absent"} onClick={() => resetPage(setFilter)("absent")}>
+                  Absent
+                </FilterChip>
+              </div>
+              {!isOpen && (
+                <p className="text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
+                  Tap a person to see their day by day
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border-t border-line">
+            <table className={cn("w-full text-left text-sm leading-5", isOpen ? "min-w-[600px]" : "min-w-[1080px]")}>
+              <thead>
+                <tr className="border-b border-line text-ink-tertiary [&>th]:py-3.5 [&>th]:font-normal">
+                  <th className="pl-6">Name</th>
+                  {week.map((day) => (
+                    <th key={day.toISOString()} className={cn("px-1.5 text-center", isSameDay(day, now) && "text-ink")}>
+                      {format(day, "EEE d")}
+                    </th>
+                  ))}
+                  {!isOpen && <th className="pl-6">Late</th>}
+                  <th className={cn(isOpen && "pr-6 text-right")}>Hours</th>
+                  {!isOpen && <th colSpan={2}>Attendance</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {pageRows.map((row) => (
+                  <WeekTableRow
+                    key={row.employee.id}
+                    row={row}
+                    compact={isOpen}
+                    selected={row.employee.id === selectedId}
+                    onSelect={() => setSelectedId(row.employee.id === selectedId ? null : row.employee.id)}
+                  />
+                ))}
+              </tbody>
+            </table>
+            {pageRows.length === 0 && (
+              <p className="px-6 py-12 text-center text-sm text-ink-tertiary">
+                {isLoading
+                  ? "Loading the week…"
+                  : filter === "late"
+                    ? "Nobody was late this week."
+                    : filter === "absent"
+                      ? "Nobody was absent this week."
+                      : "No one matches your search."}
+              </p>
+            )}
+          </div>
+          <Pager
+            page={currentPage}
+            pageSize={PAGE_SIZE}
+            total={visible.length}
+            onPageChange={setPage}
+            className="border-t border-line px-6 py-4"
+          />
+        </SectionCard>
+
+        {selected && <PersonPanel row={selected} week={week} now={now} onClose={() => setSelectedId(null)} />}
+      </div>
+    </div>
+  )
+}
+
+function DayChip({ day, compact }: { day: WeekRow["days"][number]; compact: boolean }) {
+  if (day === "pending" || day === "off") return <span className="text-ink-tertiary">—</span>
+  const tone: Tone = day === "absent" ? "neutral" : day.status === "late" ? "warning" : "success"
+  return (
+    <span
+      className={cn(
+        "inline-flex h-[30px] items-center justify-center rounded-[10px] text-xs leading-4 font-semibold tracking-[0.2px] tabular-nums",
+        compact ? "w-16" : "w-[88px]",
+        TONE_CLASS[tone]
+      )}
+    >
+      {day === "absent" ? "Absent" : clockOf(day.clock_in_time)}
+    </span>
+  )
+}
+
+function WeekTableRow({
+  row,
+  compact,
+  selected,
+  onSelect,
+}: {
+  row: WeekRow
+  compact: boolean
+  selected: boolean
+  onSelect: () => void
+}) {
+  const percent = row.rate == null ? null : Math.round(row.rate * 100)
+  return (
+    <tr
+      tabIndex={0}
+      aria-selected={selected}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
+      className={cn(
+        "cursor-pointer border-b border-line outline-none transition-colors last:border-0 hover:bg-canvas focus-visible:bg-canvas [&>td]:py-[17px]",
+        selected && "bg-canvas"
+      )}
+    >
+      <td className="relative max-w-[300px] pl-6">
+        {selected && <span aria-hidden="true" className="absolute inset-y-4 left-0 w-[3px] rounded-sm bg-brand" />}
+        <PersonCell name={row.employee.name} detail={employeeDetail(row.employee)} />
+      </td>
+      {row.days.map((day, i) => (
+        <td key={i} className="px-1.5 text-center">
+          <DayChip day={day} compact={compact} />
+        </td>
+      ))}
+      {!compact && (
+        <td className={cn("pl-6 font-medium tabular-nums", row.late > 0 ? "text-warning-text" : "text-ink")}>{row.late}</td>
+      )}
+      <td className={cn("font-medium text-ink tabular-nums", compact && "pr-6 text-right")}>{wholeHours(row.hours)}</td>
+      {!compact && (
+        <>
+          <td>
+            {percent == null ? (
+              <span className="text-ink-tertiary">—</span>
+            ) : (
+              <span className="flex items-center gap-3">
+                <span className="h-1.5 w-[120px] overflow-hidden rounded-full bg-subtle">
+                  <span
+                    className={cn("block h-full rounded-full", percent === 100 ? "bg-brand" : "bg-warning-solid")}
+                    style={{ width: `${percent}%` }}
+                  />
+                </span>
+                <span className="text-xs leading-4 font-semibold tracking-[0.2px] text-ink tabular-nums">{percent}%</span>
+              </span>
+            )}
+          </td>
+          <td className="w-12 pr-6 text-right">
+            <ChevronRight className="ml-auto size-5 text-ink-tertiary" aria-hidden="true" />
+          </td>
+        </>
+      )}
+    </tr>
+  )
+}
+
+// The day-by-day timeline runs 07:00 to 19:00.
+const TIMELINE_START = 7 * 60
+const TIMELINE_END = 19 * 60
+const TIMELINE_TICKS = [7, 10, 13, 16, 19]
+const position = (minutes: number) =>
+  ((Math.min(Math.max(minutes, TIMELINE_START), TIMELINE_END) - TIMELINE_START) / (TIMELINE_END - TIMELINE_START)) * 100
+
+function StatTile({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
+  return (
+    <div className="rounded-[18px] border border-line bg-canvas px-[17px] pt-[15px] pb-5">
+      <p className="text-[13px] leading-[18px] tracking-[0.1px] text-ink-secondary">{label}</p>
+      <p className={cn("pt-2.5 text-[32px] leading-none font-light tracking-[-0.96px] tabular-nums", warn ? "text-warning-text" : "text-ink")}>
+        {value}
+      </p>
+    </div>
+  )
+}
+
+function DayTimeline({ record, isToday, now }: { record: AttendanceRecord; isToday: boolean; now: Date }) {
+  const sessions = sessionsOf(record)
+  const nowMinutes = now.getHours() * 60 + now.getMinutes()
+  const firstIn = minutesOfDay(sessions[0].clock_in_time)
+  const spans = sessions.map((s) => ({
+    start: minutesOfDay(s.clock_in_time),
+    // An open session runs to now today; on a past day its end is unknown, so it gets no width.
+    end: s.clock_out_time ? minutesOfDay(s.clock_out_time) : isToday ? nowMinutes : minutesOfDay(s.clock_in_time),
+    open: !s.clock_out_time,
+  }))
+  const stillIn = isToday && spans[spans.length - 1].open
+
+  return (
+    <div className="relative mt-2.5">
+      <div className="relative h-3.5 overflow-hidden rounded-full border border-line bg-canvas">
+        {record.status === "late" && firstIn > SHIFT_START_MINUTES && (
+          <span
+            className="absolute inset-y-0 bg-[var(--chart-5)]"
+            style={{ left: `${position(SHIFT_START_MINUTES)}%`, width: `${position(firstIn) - position(SHIFT_START_MINUTES)}%` }}
+          />
+        )}
+        {spans.map((span, i) => (
+          <span
+            key={i}
+            className="absolute inset-y-0 bg-brand-300"
+            style={{ left: `${position(span.start)}%`, width: `${Math.max(position(span.end) - position(span.start), 0)}%` }}
+          />
+        ))}
+        {spans.slice(1).map((span, i) => (
+          <span
+            key={`break-${i}`}
+            className="absolute inset-y-0 bg-subtle"
+            style={{ left: `${position(spans[i].end)}%`, width: `${Math.max(position(span.start) - position(spans[i].end), 0)}%` }}
+          />
+        ))}
+      </div>
+      {stillIn && (
+        <span
+          aria-hidden="true"
+          className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] border-brand bg-card"
+          style={{ left: `${position(nowMinutes)}%` }}
+        />
+      )}
+    </div>
+  )
+}
+
+function PersonPanel({ row, week, now, onClose }: { row: WeekRow; week: Date[]; now: Date; onClose: () => void }) {
+  const { employee } = row
+  const firstName = employee.name.split(" ")[0]
+  const todayKey = dateKey(now)
+  const worked = row.days.filter((d): d is AttendanceRecord => typeof d !== "string")
+  const averageArrival = average(worked.map((r) => minutesOfDay(r.clock_in_time)))
+  // Newest first, and only days that have happened.
+  const days = week
+    .map((date, i) => ({ date, entry: row.days[i] }))
+    .filter(({ date, entry }) => dateKey(date) <= todayKey && entry !== "off")
+    .reverse()
+
+  const summary =
+    row.late > 0
+      ? `${firstName} has been late ${countWord(row.late)} ${pluralize(row.late, "day")} this week.`
+      : row.absent > 0
+        ? `${firstName} has missed ${countWord(row.absent)} ${pluralize(row.absent, "day")} this week.`
+        : row.present > 0
+          ? `${firstName} has been on time every day this week.`
+          : `${firstName} has not clocked in this week.`
+
+  return (
+    <SectionCard aria-label={`${employee.name}, day by day`} className="p-6">
+      <div className="flex items-start gap-4">
+        <InitialsAvatar name={employee.name} className="size-14" />
+        <div className="min-w-0 flex-1 pt-0.5">
+          <h2 className="truncate text-xl leading-7 font-semibold tracking-[-0.2px] text-ink">{employee.name}</h2>
+          <p className="truncate pt-1 text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
+            {[employeeDetail(employee), employee.emp_id].filter(Boolean).join(" · ") || "No agency set"}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2 pt-1.5">
+          {employee.email && (
+            <Button variant="outline" render={<a href={`mailto:${employee.email}`} />} nativeButton={false}>
+              <Megaphone className="size-[18px]" />
+              Message
+            </Button>
+          )}
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="flex size-10 items-center justify-center rounded-full border border-line-strong bg-card text-ink transition-colors outline-none hover:bg-subtle focus-visible:ring-3 focus-visible:ring-ring/40"
           >
-            <CalendarIcon className="mr-2 h-4 w-4 opacity-50" />
-            {format(dateRange.start, "MMM d, yyyy")}
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-0" align="start">
-            <Calendar
-              mode="single"
-              selected={dateRange.start}
-              onSelect={(date) => date && setDateRange((prev) => ({ ...prev, start: date }))}
-            />
-          </PopoverContent>
-        </Popover>
-
-        <Popover>
-          <PopoverTrigger
-            render={
-              <Button
-                variant="outline"
-                className={cn("w-[150px] justify-start text-left font-normal")}
-              />
-            }
-          >
-            <CalendarIcon className="mr-2 h-4 w-4 opacity-50" />
-            {format(dateRange.end, "MMM d, yyyy")}
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-0" align="start">
-            <Calendar
-              mode="single"
-              selected={dateRange.end}
-              onSelect={(date) => date && setDateRange((prev) => ({ ...prev, end: date }))}
-            />
-          </PopoverContent>
-        </Popover>
-
-        <Select value={agencyFilter} onValueChange={(value) => value && setAgencyFilter(value)}>
-          <SelectTrigger className="w-44">
-            <SelectValue>{() => (agencyFilter === "all" ? "All agencies" : agencies.find((a) => a.id === agencyFilter)?.name ?? "All agencies")}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All agencies</SelectItem>
-            {agencies.map((agency) => (
-              <SelectItem key={agency.id} value={agency.id}>
-                {agency.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select value={statusFilter} onValueChange={(value) => value && setStatusFilter(value as StatusFilter)}>
-          <SelectTrigger className="w-40">
-            <SelectValue>{(value: StatusFilter) => STATUS_LABELS[value]}</SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            <SelectItem value="present">On time</SelectItem>
-            <SelectItem value="late">Late</SelectItem>
-          </SelectContent>
-        </Select>
+            <X className="size-[18px]" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
-      <DataTable
-        data={filtered}
-        columns={columns}
-        sortKey={sortKey}
-        sortOrder={sortOrder}
-        onSort={(key) => toggleSort(key as SortKey)}
-        isLoading={isLoading}
-        emptyMessage="No attendance records matching your criteria."
-        pagination
-        pageSize={20}
-        expandable={(row) => (row.sessions?.length ?? 0) > 1}
-        renderExpanded={(row) => <SessionDetails sessions={row.sessions ?? []} />}
-      />
-    </div>
+      <div className="mt-5 grid grid-cols-2 gap-4 border-t border-line pt-5">
+        <StatTile label="Days present" value={`${row.present} of ${row.expected}`} />
+        <StatTile label="Late" value={`${row.late} ${pluralize(row.late, "time")}`} warn={row.late > 0} />
+        <StatTile label="Average arrival" value={formatClock(averageArrival)} />
+        <StatTile label="Hours this week" value={wholeHours(row.hours)} />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-9">
+        <h3 className="text-lg leading-[26px] font-semibold text-ink">Day by day</h3>
+        <ul className="flex gap-4 text-[13px] leading-[18px] tracking-[0.1px] text-ink-secondary">
+          {[
+            ["Working", "bg-brand-300"],
+            ["Break", "bg-subtle"],
+            ["Late", "bg-[var(--chart-5)]"],
+          ].map(([label, color]) => (
+            <li key={label} className="flex items-center gap-1.5">
+              <span className={cn("size-2.5 rounded-[3px]", color)} />
+              {label}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div aria-hidden="true" className="flex justify-between pt-3 text-xs leading-4 tracking-[0.2px] text-ink-tertiary tabular-nums">
+        {TIMELINE_TICKS.map((hour) => (
+          <span key={hour}>{String(hour).padStart(2, "0")}:00</span>
+        ))}
+      </div>
+
+      <ul>
+        {days.map(({ date, entry }) => {
+          const isToday = dateKey(date) === todayKey
+          const record = typeof entry === "string" ? null : entry
+          const remote = record && record.location_verified === false
+          return (
+            <li key={date.toISOString()} className="border-b border-line pt-4 pb-3.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="text-sm leading-5 font-medium text-ink">
+                  {isToday ? `Today, ${format(date, "EEE d")}` : format(date, "EEE d")}
+                </p>
+                <p
+                  className="text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary tabular-nums"
+                  title={record ? LOCATION_TITLE[record.verification_source ?? "off_site"] : undefined}
+                >
+                  {record
+                    ? `In ${clockOf(record.clock_in_time)} · Out ${record.clock_out_time ? clockOf(record.clock_out_time) : isToday ? "Still in" : "—"}${remote ? " · Remote" : ""}`
+                    : isToday
+                      ? "Not in yet"
+                      : "Absent"}
+                </p>
+              </div>
+              {record ? (
+                <DayTimeline record={record} isToday={isToday} now={now} />
+              ) : (
+                <div className="mt-2.5 h-3.5 rounded-full border border-line bg-canvas" />
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {days.length === 0 && <p className="pt-4 text-sm text-ink-tertiary">Nothing to show for this week yet.</p>}
+
+      <p className="pt-5 text-sm leading-5 text-ink-secondary">
+        {summary} Shift starts at {SHIFT_START_LABEL}.
+      </p>
+    </SectionCard>
   )
 }

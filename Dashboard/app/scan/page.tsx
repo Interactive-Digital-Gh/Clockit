@@ -97,7 +97,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
             <Image src="/logo.png" alt="Clockit logo" width={18} height={18} className="size-4.5" />
           </div>
           <span className="text-xl font-bold tracking-tight text-white">
-            Clock<span className="text-[#FF3B54]">it</span>
+            Clock<span className="text-[#B2C3E2]">it</span>
           </span>
         </div>
 

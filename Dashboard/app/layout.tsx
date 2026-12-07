@@ -4,10 +4,18 @@ import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 
-const figtree = localFont({
-  src: "./fonts/Figtree-Variable.ttf",
-  variable: "--font-figtree",
-  weight: "300 900",
+const onest = localFont({
+  src: "./fonts/Onest-Variable.ttf",
+  variable: "--font-onest",
+  weight: "100 900",
+  style: "normal",
+  display: "swap",
+});
+
+const schibstedGrotesk = localFont({
+  src: "./fonts/SchibstedGrotesk-Variable.ttf",
+  variable: "--font-schibsted",
+  weight: "400 900",
   style: "normal",
   display: "swap",
 });
@@ -34,7 +42,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${figtree.variable} ${spaceMono.variable} h-full antialiased`}
+      className={`${onest.variable} ${schibstedGrotesk.variable} ${spaceMono.variable} h-full antialiased`}
       suppressHydrationWarning
     >
       <body className="min-h-full flex flex-col font-sans">
