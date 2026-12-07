@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import Image from "next/image"
-import { Maximize, Minimize } from "lucide-react"
+import { format } from "date-fns"
+import { Check, Maximize, Minimize, QrCode, ScanLine, type LucideIcon } from "lucide-react"
 
 import { StyledQrCode } from "@/components/qr-code-display"
 import { api } from "@/lib/api"
@@ -23,6 +24,12 @@ const STALE_AFTER_MISSES = 3
 // within minutes, rare enough not to be disruptive.
 const RELOAD_INTERVAL_MS = 10 * 60 * 1000
 
+const STEPS: { icon: LucideIcon; title: string; text: string }[] = [
+  { icon: ScanLine, title: "Open your camera", text: "Any phone camera that reads QR codes." },
+  { icon: QrCode, title: "Point at the code", text: "Hold steady until a link pops up." },
+  { icon: Check, title: "Tap the link, then Clock in", text: "First time? Sign in with your work Google account." },
+]
+
 function subscribeToFullscreen(onChange: () => void) {
   document.addEventListener("fullscreenchange", onChange)
   return () => document.removeEventListener("fullscreenchange", onChange)
@@ -33,15 +40,23 @@ function getFullscreenState() {
   return document.fullscreenElement ? "active" : "available"
 }
 
+const subscribeToNothing = () => () => {}
+const getQuery = () => window.location.search
+
 /** Public, login-free front-desk display. No dashboard chrome — this route is
  * outside the auth gate (see Dashboard/proxy.ts) so a kiosk screen can show
  * it without ever signing in. Polls the token and swaps it in place whenever
- * the admin-configured rotation interval causes it to change. */
+ * the admin-configured rotation interval causes it to change.
+ *
+ * The screen has no account, so it cannot know where it stands: name the
+ * place in the address, e.g. /kiosk/qr-code?site=Accra%20HQ&desk=Reception. */
 export default function KioskQrCodePage() {
   const [qr, setQr] = useState<AttendanceQrToken | null>(null)
   const [misses, setMisses] = useState(0)
+  const [now, setNow] = useState<Date | null>(null)
   const [fullscreenError, setFullscreenError] = useState(false)
   const fullscreen = useSyncExternalStore(subscribeToFullscreen, getFullscreenState, () => "unavailable")
+  const query = useSyncExternalStore(subscribeToNothing, getQuery, () => "")
   const screenRef = useRef<HTMLElement>(null)
   const missesRef = useRef(0)
 
@@ -62,6 +77,17 @@ export default function KioskQrCodePage() {
     return () => clearInterval(id)
   }, [])
 
+  // The clock starts after mount so the server-rendered page carries no time of its own.
+  useEffect(() => {
+    const tick = () => setNow(new Date())
+    const first = setTimeout(tick, 0)
+    const id = setInterval(tick, 5000)
+    return () => {
+      clearTimeout(first)
+      clearInterval(id)
+    }
+  }, [])
+
   async function toggleFullscreen() {
     const screen = screenRef.current
     if (!screen) return
@@ -77,62 +103,96 @@ export default function KioskQrCodePage() {
     }
   }
 
+  const params = new URLSearchParams(query)
+  const site = params.get("site")?.trim().slice(0, 40) || null
+  const desk = params.get("desk")?.trim().slice(0, 40) || null
+  const stale = misses >= STALE_AFTER_MISSES
+  const state = qr && !stale ? "live" : "waiting"
+  const time = now ? format(now, "HH:mm") : ""
+
   return (
-    <main ref={screenRef} className={styles.screen}>
-      {fullscreen !== "unavailable" && (
-        <div className={styles.controls}>
-          <button type="button" className={styles.fullscreenButton} onClick={toggleFullscreen}>
-            {fullscreen === "active" ? (
-              <><Minimize size={16} aria-hidden="true" /> Exit fullscreen</>
-            ) : (
-              <><Maximize size={16} aria-hidden="true" /> Fullscreen</>
-            )}
-          </button>
-          {fullscreenError && (
-            <p className={styles.fullscreenError} role="status">
-              Fullscreen is unavailable here. Use your browser’s fullscreen controls.
-            </p>
-          )}
-        </div>
-      )}
-      <div className={`surface-ink ${styles.panel}`}>
-        <div className="bg-grid-ink pointer-events-none absolute inset-0" />
-
-        <div className={styles.brand}>
-          <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-white">
-            <Image src="/logo.png" alt="Clockit logo" width={26} height={26} className="size-6" />
+    <main ref={screenRef} className={styles.screen} data-site={site ? "true" : "false"}>
+      <div className={styles.info}>
+        <div className={styles.header}>
+          <div className={styles.company} role="img" aria-label="The Ninani Group">
+            <span className={styles.companyBlock} />
+            <span className={styles.companyName} aria-hidden="true">
+              The<br />Ninani<br />Group
+            </span>
           </div>
-          <span className="text-3xl font-bold tracking-tight text-white">
-            Clock<span className="text-[#FF3B54]">it</span>
-          </span>
+          <div className={styles.headerSide}>
+            {fullscreen !== "unavailable" && (
+              <div>
+                <button type="button" className={styles.fullscreenButton} onClick={toggleFullscreen}>
+                  {fullscreen === "active" ? (
+                    <><Minimize size={16} aria-hidden="true" /> Exit fullscreen</>
+                  ) : (
+                    <><Maximize size={16} aria-hidden="true" /> Fullscreen</>
+                  )}
+                </button>
+                {fullscreenError && (
+                  <p className={styles.fullscreenError} role="status">
+                    Fullscreen is unavailable here. Use your browser’s fullscreen controls.
+                  </p>
+                )}
+              </div>
+            )}
+            <span className={styles.clock}>{time}</span>
+          </div>
         </div>
 
-        <h1 className={styles.heading}>
-          Scan to
-          <br />
-          clock in.
-        </h1>
+        <div className={styles.heading}>
+          <h1 className={`font-heading ${styles.title}`}>Scan to clock in</h1>
+          {site && <p className={`font-heading ${styles.site}`}>{site}</p>}
+          <p className={styles.meta}>
+            <span className={styles.metaDot} data-state={state} aria-hidden="true" />
+            <span>
+              {[desk, now && format(now, "EEEE, d MMMM")].filter(Boolean).join(" · ")}
+              {now && <span className={styles.metaTime}> · {time}</span>}
+            </span>
+          </p>
+        </div>
+
+        <ol className={styles.steps}>
+          {STEPS.map((step, index) => (
+            <li key={step.title} className={styles.step}>
+              <span className={styles.stepIcon}><step.icon aria-hidden="true" /></span>
+              <span className={styles.stepNumber} aria-hidden="true">{index + 1}</span>
+              <p className={`font-heading ${styles.stepTitle}`}>{step.title}</p>
+              <p className={styles.stepText}>{step.text}</p>
+            </li>
+          ))}
+        </ol>
+
+        <p className={styles.note}>
+          Use your own phone. Photos of this screen won’t work. Need help? Ask the front desk.
+        </p>
+      </div>
+
+      <section className={styles.stage} aria-label="Clock-in code">
+        <div className={`font-heading ${styles.stageBrand}`}>
+          <Image src="/clockit-mark.png" alt="" width={45} height={45} className={styles.stageMark} />
+          Clockit
+        </div>
+        <p className={styles.live} data-state={state} role="status">
+          <span className={styles.liveDot} aria-hidden="true" />
+          {state === "live" ? "Live" : qr ? "Reconnecting" : stale ? "Connecting" : "Loading"}
+        </p>
 
         <div className={styles.qr} role="img" aria-label={qr ? "Scan this QR code to clock in" : "Loading QR code"}>
           {qr ? (
-            <StyledQrCode value={qr.token} size={640} className={styles.code} />
+            <StyledQrCode value={qr.token} size={640} variant="kiosk" className={styles.code} />
           ) : (
-            <div className="h-full w-full animate-pulse rounded-lg bg-black/10" />
+            <div className={styles.placeholder} />
           )}
         </div>
 
-        <p className={styles.instructions}>
-          Open your phone’s camera, scan the code, sign in, and tap the red button.
+        <p className={styles.caption}>
+          {stale
+            ? qr ? "Connection interrupted. Showing the last code." : "Connecting to the server. Please wait."
+            : "Point your camera here"}
         </p>
-
-        <p className={styles.status} role="status">
-          {misses >= STALE_AFTER_MISSES
-            ? qr
-              ? "Connection interrupted — showing the last known code."
-              : "Connecting to the server — please wait."
-            : qr ? "Ready to scan" : "Loading your code…"}
-        </p>
-      </div>
+      </section>
     </main>
   )
 }

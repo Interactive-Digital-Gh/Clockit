@@ -14,12 +14,12 @@ interface PageHeaderProps {
 
 export function PageHeader({ title, description, className, children }: PageHeaderProps) {
   return (
-    <div className={cn("flex items-center justify-between", className)}>
-      <div>
-        <h1 className="text-[26px] font-bold tracking-tight text-foreground">{title}</h1>
-        {description && <p className="mt-1 text-muted-foreground">{description}</p>}
+    <div className={cn("flex flex-wrap items-start justify-between gap-x-6 gap-y-4", className)}>
+      <div className="min-w-0">
+        <h1 className="text-[28px] leading-9 font-bold tracking-[-0.4px] text-ink">{title}</h1>
+        {description && <p className="mt-1.5 text-sm leading-5 text-ink-secondary">{description}</p>}
       </div>
-      {children && <div className="flex items-center gap-2">{children}</div>}
+      {children && <div className="flex flex-wrap items-center gap-3 pt-0.5">{children}</div>}
     </div>
   )
 }

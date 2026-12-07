@@ -1,53 +1,30 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Label,
-  Line,
-  LineChart,
-  PolarAngleAxis,
-  PolarGrid,
-  PolarRadiusAxis,
-  Radar,
-  RadarChart,
-  RadialBar,
-  RadialBarChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts"
+import { useMemo, useState } from "react"
 import {
   addDays,
   addMonths,
-  addYears,
   eachDayOfInterval,
   endOfMonth,
   endOfWeek,
-  endOfYear,
   format,
   isSameDay,
   isWeekend,
   startOfMonth,
   startOfWeek,
-  startOfYear,
   subDays,
   subMonths,
-  subYears,
 } from "date-fns"
-import { Users, UserCheck, Clock, TrendingUp, ChevronLeft, ChevronRight, Mail } from "lucide-react"
+import { BarChart3, Check, Clock, Megaphone, UsersRound } from "lucide-react"
 import { toast } from "sonner"
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { PageHeader } from "@/components/ui/page-header"
+import { SearchInput } from "@/components/ui/search-input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label as FieldLabel } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Calendar } from "@/components/ui/calendar"
 import {
   Dialog,
   DialogContent,
@@ -57,29 +34,46 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
+import {
+  FilterChip,
+  Pager,
+  PeriodStepper,
+  PersonCell,
+  SectionCard,
+  SectionHeader,
+  TONE_CLASS,
+  TonePill,
+  type Tone,
+} from "@/components/ui/section-card"
+import { AgencyPill } from "@/components/agency-pill"
 import { ExportMenu } from "@/components/export-menu"
 import { RequireRole } from "@/components/require-role"
 import { TrafficReports } from "@/components/traffic-reports"
+import { useAttendanceRange, useEmployees } from "@/hooks/use-attendance"
 import { api, ApiError } from "@/lib/api"
-import { formatHours, cn } from "@/lib/utils"
+import {
+  ARRIVAL_BANDS,
+  activeRoster,
+  agencyOptions,
+  bandCounts,
+  bandOf,
+  dateKey,
+  rangeLabel,
+  recordsInAgency,
+  type BandCounts,
+} from "@/lib/attendance-insights"
+import { cn } from "@/lib/utils"
 import { useProfile } from "@/hooks/use-profile"
-import { VIEW_ALL_ROLES, type AttendanceRecord, type Employee } from "@/lib/types"
+import { VIEW_ALL_ROLES, type Employee } from "@/lib/types"
 
-type Timeframe = "week" | "month" | "year"
+type Timeframe = "week" | "month"
+type View = "present" | "late" | "absent"
 
-interface Bucket {
-  label: string
-  date: string
-  onTime: number
-  late: number
-  absent: number
-}
+const PAGE_SIZE = 8
 
 function periodRange(timeframe: Timeframe, anchor: Date): { start: Date; end: Date } {
   if (timeframe === "week") return { start: startOfWeek(anchor, { weekStartsOn: 1 }), end: endOfWeek(anchor, { weekStartsOn: 1 }) }
-  if (timeframe === "month") return { start: startOfMonth(anchor), end: endOfMonth(anchor) }
-  return { start: startOfYear(anchor), end: endOfYear(anchor) }
+  return { start: startOfMonth(anchor), end: endOfMonth(anchor) }
 }
 
 /** Working days (Mon–Fri) in the range that have already happened — the only
@@ -88,6 +82,12 @@ function workingDaysElapsed(start: Date, end: Date): number {
   const today = new Date()
   if (start > today) return 0
   return eachDayOfInterval({ start, end: end < today ? end : today }).filter((d) => !isWeekend(d)).length
+}
+
+/** Weeks read Monday to Friday ("16 to 20 November"); months by name. */
+function periodLabel(timeframe: Timeframe, start: Date, short = false): string {
+  if (timeframe === "month") return format(start, short ? "MMM yyyy" : "MMMM yyyy")
+  return rangeLabel(start, addDays(start, 4), short)
 }
 
 export default function ReportsPage() {
@@ -134,9 +134,9 @@ function EmailReportDialog({ start, end, periodLabel }: { start: Date; end: Date
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger render={<Button variant="outline" />}>
-        <Mail className="mr-2 h-4 w-4" />
-        Email report
+      <DialogTrigger render={<Button variant="outline" size="lg" />}>
+        <Megaphone className="size-[18px]" />
+        Email to team
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
@@ -183,474 +183,567 @@ function EmailReportDialog({ start, end, periodLabel }: { start: Date; end: Date
   )
 }
 
+interface MemberRow {
+  employee: Pick<Employee, "id" | "name"> & Partial<Pick<Employee, "agency">>
+  bands: BandCounts
+  lateTotal: number
+  present: number
+  absent: number
+}
+
 function ReportsPageContent() {
   const [timeframe, setTimeframe] = useState<Timeframe>("week")
-  const [currentDate, setCurrentDate] = useState(new Date())
+  const [currentDate, setCurrentDate] = useState(() => new Date())
   const [isCalendarOpen, setIsCalendarOpen] = useState(false)
-  const [employees, setEmployees] = useState<Employee[]>([])
-  const [records, setRecords] = useState<AttendanceRecord[]>([])
-  const [loadedRange, setLoadedRange] = useState<{ start: Date; end: Date } | null>(null)
+  const [view, setView] = useState<View>("present")
+  const [search, setSearch] = useState("")
+  const [page, setPage] = useState(1)
 
   const { start, end } = useMemo(() => periodRange(timeframe, currentDate), [timeframe, currentDate])
-  const isLoading = loadedRange?.start !== start || loadedRange?.end !== end
+  const previous = useMemo(
+    () => periodRange(timeframe, timeframe === "week" ? subDays(start, 7) : subMonths(start, 1)),
+    [timeframe, start]
+  )
+  const isCurrentPeriod = isSameDay(start, periodRange(timeframe, new Date()).start)
 
-  useEffect(() => {
-    let cancelled = false
-    api.employees().then((data) => {
-      if (!cancelled) setEmployees(data)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  const [agencyFilter, setAgencyFilter] = useState("all")
+  const { employees: allEmployees } = useEmployees()
+  const { records: allRecords, isLoading } = useAttendanceRange(dateKey(start), dateKey(end))
+  const { records: allPreviousRecords } = useAttendanceRange(dateKey(previous.start), dateKey(previous.end))
 
-  useEffect(() => {
-    let cancelled = false
-    api
-      .attendance({ date_from: format(start, "yyyy-MM-dd"), date_to: format(end, "yyyy-MM-dd") })
-      .then((data) => {
-        if (!cancelled) setRecords(data)
-      })
-      .finally(() => {
-        if (!cancelled) setLoadedRange({ start, end })
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [start, end])
+  const agencies = useMemo(() => agencyOptions(allEmployees), [allEmployees])
+  const employees = useMemo(
+    () => (agencyFilter === "all" ? allEmployees : allEmployees.filter((e) => e.agency?.id === agencyFilter)),
+    [allEmployees, agencyFilter]
+  )
+  const records = useMemo(() => recordsInAgency(allRecords, allEmployees, agencyFilter), [allRecords, allEmployees, agencyFilter])
+  const previousRecords = useMemo(
+    () => recordsInAgency(allPreviousRecords, allEmployees, agencyFilter),
+    [allPreviousRecords, allEmployees, agencyFilter]
+  )
+  const scope = agencyFilter === "all" ? "everyone" : (agencies.find(([id]) => id === agencyFilter)?.[1] ?? "everyone")
 
-  const totalEmployees = employees.length
+  const workingDays = useMemo(() => workingDaysElapsed(start, end), [start, end])
+  const bands = useMemo(() => bandCounts(records), [records])
+  const previousBands = useMemo(() => bandCounts(previousRecords), [previousRecords])
 
-  const buckets = useMemo<Bucket[]>(() => {
-    const result: Bucket[] = []
-    let curr = start
-    while (curr <= end) {
-      let onTime: number
-      let late: number
-      let absent: number
-
-      if (timeframe === "year") {
-        const monthStart = curr
-        const monthEnd = endOfMonth(curr)
-        const inMonth = records.filter((r) => r.date >= format(monthStart, "yyyy-MM-dd") && r.date <= format(monthEnd, "yyyy-MM-dd"))
-        onTime = inMonth.filter((r) => r.status !== "late").length
-        late = inMonth.filter((r) => r.status === "late").length
-        absent = Math.max(totalEmployees * workingDaysElapsed(monthStart, monthEnd) - onTime - late, 0)
-      } else {
-        const dateKey = format(curr, "yyyy-MM-dd")
-        const dayRecords = records.filter((r) => r.date === dateKey)
-        onTime = dayRecords.filter((r) => r.status !== "late").length
-        late = dayRecords.filter((r) => r.status === "late").length
-        const expected = workingDaysElapsed(curr, curr) > 0 ? totalEmployees : 0
-        absent = Math.max(expected - onTime - late, 0)
+  const members = useMemo<MemberRow[]>(() => {
+    const rows = new Map<string, MemberRow>()
+    const blank = (employee: MemberRow["employee"]): MemberRow => ({ employee, bands: [0, 0, 0, 0], lateTotal: 0, present: 0, absent: 0 })
+    for (const employee of activeRoster(employees)) rows.set(employee.id, blank(employee))
+    for (const record of records) {
+      let row = rows.get(record.employee_id)
+      if (!row) {
+        if (!record.employee) continue
+        rows.set(record.employee_id, (row = blank(record.employee)))
       }
-
-      result.push({
-        label: format(curr, timeframe === "year" ? "MMM" : timeframe === "month" ? "d" : "EEE"),
-        date: format(curr, "yyyy-MM-dd"),
-        onTime,
-        late,
-        absent,
-      })
-
-      curr = timeframe === "year" ? addMonths(curr, 1) : addDays(curr, 1)
+      row.bands[bandOf(record)] += 1
+      row.present += 1
     }
-    return result
-  }, [start, end, timeframe, records, totalEmployees])
-
-  const metrics = useMemo(() => {
-    const totalOnTime = buckets.reduce((sum, b) => sum + b.onTime, 0)
-    const totalLate = buckets.reduce((sum, b) => sum + b.late, 0)
-    const totalAbsent = buckets.reduce((sum, b) => sum + b.absent, 0)
-    const totalSlots = totalOnTime + totalLate + totalAbsent
-    const avgAttendance = totalSlots > 0 ? Math.round(((totalOnTime + totalLate) / totalSlots) * 1000) / 10 : 0
-    return { avgAttendance, totalOnTime, totalLate, totalAbsent, totalSlots }
-  }, [buckets])
-
-  const statusDistribution = useMemo(() => {
-    const total = metrics.totalSlots || 1
-    return [
-      { name: "On Time", value: Math.round((metrics.totalOnTime / total) * 100), color: "bg-green-500" },
-      { name: "Late", value: Math.round((metrics.totalLate / total) * 100), color: "bg-yellow-500" },
-      { name: "Absent", value: Math.round((metrics.totalAbsent / total) * 100), color: "bg-red-500" },
-    ]
-  }, [metrics])
-
-  const agencyAttendance = useMemo(() => {
-    const daysInRange = workingDaysElapsed(start, end)
-    const byAgency = new Map<string, { name: string; empCount: number; present: number }>()
-    for (const emp of employees) {
-      const key = emp.agency?.id ?? "unassigned"
-      const name = emp.agency?.name ?? "Unassigned"
-      const entry = byAgency.get(key) ?? { name, empCount: 0, present: 0 }
-      entry.empCount += 1
-      byAgency.set(key, entry)
+    for (const row of rows.values()) {
+      row.lateTotal = row.bands[1] + row.bands[2] + row.bands[3]
+      row.absent = Math.max(workingDays - row.present, 0)
     }
-    for (const r of records) {
-      const key = r.employee?.agency?.id ?? "unassigned"
-      const entry = byAgency.get(key)
-      if (entry) entry.present += 1
-    }
-    return Array.from(byAgency.values())
-      .filter((a) => a.empCount > 0)
-      .map((a) => ({
-        agency: a.name,
-        attendance: a.empCount * daysInRange > 0 ? Math.round((a.present / (a.empCount * daysInRange)) * 100) : 0,
-      }))
-  }, [employees, records, start, end])
+    return [...rows.values()].sort((a, b) => a.employee.name.localeCompare(b.employee.name))
+  }, [employees, records, workingDays])
 
-  const hoursPerEmployee = useMemo(() => {
-    const byEmployee = new Map<string, number>()
-    for (const r of records) {
-      const name = r.employee?.name ?? "Unknown"
-      byEmployee.set(name, (byEmployee.get(name) ?? 0) + (r.total_hours ?? 0))
-    }
-    return Array.from(byEmployee.entries())
-      .map(([name, hours]) => ({ name, hours: Math.round(hours * 10) / 10 }))
-      .sort((a, b) => b.hours - a.hours)
-      .slice(0, 10)
-  }, [records])
+  const callouts = useMemo(
+    () => ({
+      earlyEveryDay: workingDays > 0 ? members.filter((m) => m.bands[0] >= workingDays).length : 0,
+      lateEveryDay: workingDays > 0 ? members.filter((m) => m.lateTotal >= workingDays).length : 0,
+      absentOnce: members.filter((m) => m.absent > 0).length,
+    }),
+    [members, workingDays]
+  )
 
-  const navigate = (direction: "prev" | "next") => {
-    if (timeframe === "week") {
-      setCurrentDate((prev) => (direction === "prev" ? subDays(prev, 7) : addDays(prev, 7)))
-    } else if (timeframe === "month") {
-      setCurrentDate((prev) => (direction === "prev" ? subMonths(prev, 1) : addMonths(prev, 1)))
-    } else {
-      setCurrentDate((prev) => (direction === "prev" ? subYears(prev, 1) : addYears(prev, 1)))
-    }
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return members.filter((m) => {
+      if (view === "late" && m.lateTotal < 2) return false
+      if (view === "absent" && m.absent === 0) return false
+      return !q || m.employee.name.toLowerCase().includes(q)
+    })
+  }, [members, view, search])
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const pageRows = visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
+
+  const navigate = (direction: -1 | 1) => {
+    setCurrentDate((prev) => (timeframe === "week" ? addDays(prev, 7 * direction) : addMonths(prev, direction)))
+    setPage(1)
+  }
+  const selectView = (next: View) => {
+    setView(next)
+    setPage(1)
   }
 
-  const goToToday = () => setCurrentDate(new Date())
-
-  const periodLabel = useMemo(() => {
-    if (timeframe === "week") return `${format(start, "MMM d")} - ${format(end, "MMM d, yyyy")}`
-    if (timeframe === "month") return format(currentDate, "MMMM yyyy")
-    return format(currentDate, "yyyy")
-  }, [currentDate, timeframe, start, end])
+  const label = periodLabel(timeframe, start)
+  const unit = timeframe === "week" ? "week" : "month"
+  const thisLabel = isCurrentPeriod ? `This ${unit}` : "This period"
+  const lastLabel = isCurrentPeriod ? `Last ${unit}` : "Period before"
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-3xl font-bold text-foreground">Reports & Analytics</h1>
-          <div className="flex items-center gap-2 mt-1">
-            <p className="text-muted-foreground">
-              {timeframe === "week" && "Weekly trends for "}
-              {timeframe === "month" && "Monthly trends for "}
-              {timeframe === "year" && "Yearly trends for "}
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title={timeframe === "week" ? "Weekly report" : "Monthly report"}
+        description={
+          isCurrentPeriod
+            ? `How ${scope} arrived this ${unit}, compared with last ${unit}`
+            : `How ${scope} arrived in this ${unit}, compared with the one before`
+        }
+      >
+        <AgencyPill
+          value={agencyFilter}
+          onChange={(value) => {
+            setAgencyFilter(value)
+            setPage(1)
+          }}
+          agencies={agencies}
+        />
+        <SearchInput
+          inputId="reports-search"
+          placeholder="Quick search"
+          aria-label="Search team members by name"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value)
+            setPage(1)
+          }}
+          containerClassName="w-full flex-none sm:w-[280px]"
+        />
+      </PageHeader>
+
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <Tabs
+            value={timeframe}
+            onValueChange={(value) => {
+              if (!value) return
+              setTimeframe(value as Timeframe)
+              setPage(1)
+            }}
+          >
+            <TabsList>
+              <TabsTrigger value="week">Week</TabsTrigger>
+              <TabsTrigger value="month">Month</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <PeriodStepper
+            size="lg"
+            className="w-[232px]"
+            onPrevious={() => navigate(-1)}
+            onNext={() => navigate(1)}
+            nextDisabled={isCurrentPeriod}
+            label={
               <Popover open={isCalendarOpen} onOpenChange={setIsCalendarOpen}>
-                <PopoverTrigger render={<Button variant="link" className="h-auto p-0 font-medium text-foreground underline-offset-4 hover:underline" />}>
-                  {periodLabel}
+                <PopoverTrigger className="rounded-md px-1 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40">
+                  {label}
                 </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={currentDate}
-                    onSelect={(date) => {
-                      if (date) {
-                        setCurrentDate(date)
-                        setIsCalendarOpen(false)
-                      }
+                <PopoverContent className="w-[420px] max-w-[calc(100vw-2rem)] rounded-3xl border-line p-0 shadow-[0_20px_48px_-12px_rgba(33,75,146,0.18)]" align="start" sideOffset={12}>
+                  <PeriodPicker
+                    timeframe={timeframe}
+                    start={start}
+                    onSelect={(nextTimeframe, date) => {
+                      setTimeframe(nextTimeframe)
+                      setCurrentDate(date)
+                      setPage(1)
+                      setIsCalendarOpen(false)
                     }}
                   />
                 </PopoverContent>
               </Popover>
-            </p>
-          </div>
+            }
+          />
+          <p className="text-sm leading-5 text-ink-secondary">Compared with {periodLabel(timeframe, previous.start)}</p>
         </div>
-
-        <div className="flex items-center gap-3 flex-wrap">
-          <EmailReportDialog start={start} end={end} periodLabel={periodLabel} />
-          <ExportMenu employees={employees} records={records} dateRange={{ start, end }} filenamePrefix="attendance_analytics" />
-
-          <div className="flex items-center border rounded-md p-1 bg-muted/40">
-            <Button variant="ghost" size="icon-sm" onClick={() => navigate("prev")} className="h-8 w-8">
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={goToToday}
-              className={cn("h-8 px-2 text-xs font-semibold", isSameDay(currentDate, new Date()) && "bg-background shadow-xs hover:bg-background")}
-            >
-              Today
-            </Button>
-            <Button variant="ghost" size="icon-sm" onClick={() => navigate("next")} className="h-8 w-8">
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-
-          <Tabs value={timeframe} onValueChange={(value) => value && setTimeframe(value as Timeframe)}>
-            <TabsList>
-              <TabsTrigger value="week">Week</TabsTrigger>
-              <TabsTrigger value="month">Month</TabsTrigger>
-              <TabsTrigger value="year">Year</TabsTrigger>
-            </TabsList>
-          </Tabs>
+        <div className="flex flex-wrap items-center gap-3">
+          <EmailReportDialog start={start} end={end} periodLabel={label} />
+          <ExportMenu
+            employees={employees}
+            records={records}
+            dateRange={{ start, end }}
+            filenamePrefix="attendance_analytics"
+            variant="default"
+            size="lg"
+          />
         </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Avg Attendance</CardTitle>
-            <TrendingUp className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{metrics.avgAttendance}%</div>
-            <p className="text-xs text-muted-foreground">
-              {timeframe === "week" && "Weekly average"}
-              {timeframe === "month" && "Monthly average"}
-              {timeframe === "year" && "Yearly average"}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Employees</CardTitle>
-            <Users className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{totalEmployees}</div>
-            <p className="text-xs text-muted-foreground">Across all agencies</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              This {timeframe === "week" ? "Week" : timeframe === "month" ? "Month" : "Year"} Late
-            </CardTitle>
-            <Clock className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{metrics.totalLate}</div>
-            <p className="text-xs text-muted-foreground">Late arrivals this {timeframe}</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              This {timeframe === "week" ? "Week" : timeframe === "month" ? "Month" : "Year"} Absent
-            </CardTitle>
-            <UserCheck className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{metrics.totalAbsent}</div>
-            <p className="text-xs text-muted-foreground">
-              {metrics.totalSlots > 0 ? ((metrics.totalAbsent / metrics.totalSlots) * 100).toFixed(1) : "0.0"}% absence rate
-            </p>
-          </CardContent>
-        </Card>
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <ArrivalBandsCard
+          bands={bands}
+          previousBands={previousBands}
+          thisLabel={thisLabel}
+          lastLabel={lastLabel}
+          thisRange={periodLabel(timeframe, start, true)}
+          lastRange={periodLabel(timeframe, previous.start, true)}
+        />
+        <PeriodComparisonCard
+          title={timeframe === "week" ? "Week on week" : "Month on month"}
+          bands={bands}
+          previousBands={previousBands}
+          thisRange={periodLabel(timeframe, start, true)}
+          lastRange={periodLabel(timeframe, previous.start, true)}
+        />
       </div>
 
-      <AttendanceLineChart timeframe={timeframe} buckets={buckets} periodLabel={periodLabel} />
+      <SectionCard>
+        <div className="px-6 pt-6">
+          <SectionHeader icon={UsersRound} title="Team members">
+            <Callout tone="success" count={callouts.earlyEveryDay} label="Early every day" />
+            <Callout tone="warning" count={callouts.lateEveryDay} label="Late every day" />
+            <Callout tone="neutral" count={callouts.absentOnce} label="Absent at least once" />
+          </SectionHeader>
+          <div className="flex flex-wrap gap-2 pt-4 pb-4">
+            <FilterChip active={view === "present"} onClick={() => selectView("present")}>
+              Days present
+            </FilterChip>
+            <FilterChip active={view === "late"} onClick={() => selectView("late")}>
+              Late 2 or more days
+            </FilterChip>
+            <FilterChip active={view === "absent"} onClick={() => selectView("absent")}>
+              Absent
+            </FilterChip>
+          </div>
+        </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card className="flex flex-col">
-          <CardHeader className="items-center pb-0">
-            <CardTitle>Status Distribution</CardTitle>
-            <CardDescription>Overall attendance status breakdown</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-1 items-center pb-0 pt-8">
-            <ChartContainer
-              config={{
-                onTime: { label: "On Time", color: "hsl(142, 76%, 36%)" },
-                late: { label: "Late", color: "hsl(48, 96%, 53%)" },
-                absent: { label: "Absent", color: "hsl(0, 84%, 60%)" },
-              }}
-              className="mx-auto aspect-square h-[250px] w-full"
-            >
-              <RadialBarChart
-                data={[
-                  {
-                    status: "attendance",
-                    onTime: statusDistribution[0].value,
-                    late: statusDistribution[1].value,
-                    absent: statusDistribution[2].value,
-                  },
-                ]}
-                endAngle={180}
-                cx="50%"
-                cy="70%"
-                innerRadius={110}
-                outerRadius={160}
-              >
-                <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
-                <PolarRadiusAxis tick={false} tickLine={false} axisLine={false}>
-                  <Label
-                    content={({ viewBox }) => {
-                      if (viewBox && "cx" in viewBox && "cy" in viewBox) {
-                        return (
-                          <text x={viewBox.cx} y={viewBox.cy} textAnchor="middle">
-                            <tspan x={viewBox.cx} y={(viewBox.cy || 0) - 16} className="fill-foreground text-2xl font-bold">
-                              {metrics.avgAttendance}%
-                            </tspan>
-                            <tspan x={viewBox.cx} y={(viewBox.cy || 0) + 4} className="fill-muted-foreground">
-                              Attendance
-                            </tspan>
-                          </text>
-                        )
-                      }
-                    }}
-                  />
-                </PolarRadiusAxis>
-                <RadialBar dataKey="onTime" stackId="a" cornerRadius={5} fill="hsl(142, 76%, 36%)" className="stroke-transparent stroke-2" />
-                <RadialBar dataKey="late" stackId="a" cornerRadius={5} fill="hsl(48, 96%, 53%)" className="stroke-transparent stroke-2" />
-                <RadialBar dataKey="absent" stackId="a" cornerRadius={5} fill="hsl(0, 84%, 60%)" className="stroke-transparent stroke-2" />
-              </RadialBarChart>
-            </ChartContainer>
-          </CardContent>
-          <CardContent className="pt-4">
-            <div className="flex justify-center gap-4 text-sm flex-wrap">
-              {statusDistribution.map((item) => (
-                <div key={item.name} className="flex items-center gap-2">
-                  <div className={`w-3 h-3 rounded-full ${item.color} shadow-sm`}></div>
-                  <div className="flex items-center gap-1">
-                    <span className="font-medium">{item.name}</span>
-                    <span className="text-muted-foreground">({item.value}%)</span>
-                  </div>
-                </div>
+        <div className="overflow-x-auto border-t border-line">
+          <table className="w-full min-w-[920px] text-left text-sm leading-5">
+            <thead>
+              <tr className="border-b border-line text-ink-tertiary [&>th]:py-3.5 [&>th]:font-normal">
+                <th className="pl-6">Team member</th>
+                {ARRIVAL_BANDS.map((band) => (
+                  <th key={band.key} title={band.range} className="w-[110px]">
+                    {band.label}
+                  </th>
+                ))}
+                <th className="w-[140px]">Late total</th>
+                <th className="w-[140px]">Present</th>
+                <th className="w-[140px] pr-6">Absent</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pageRows.map((row) => (
+                <tr key={row.employee.id} className="border-b border-line last:border-0 [&>td]:py-3">
+                  <td className="max-w-[360px] pl-6">
+                    <PersonCell name={row.employee.name} detail={row.employee.agency?.name} avatarClassName="size-10" />
+                  </td>
+                  {ARRIVAL_BANDS.map((band, i) => (
+                    <td key={band.key}>
+                      <span
+                        className={cn(
+                          "inline-flex h-[30px] w-8 items-center justify-center rounded-[10px] font-medium tabular-nums",
+                          row.bands[i] > 0 ? cn(TONE_CLASS[band.tone], "text-ink") : "text-ink-tertiary"
+                        )}
+                      >
+                        {row.bands[i]}
+                      </span>
+                    </td>
+                  ))}
+                  <td className={cn("pl-4 font-medium tabular-nums", row.lateTotal >= 2 ? "text-warning-text" : "text-ink")}>
+                    {row.lateTotal}
+                  </td>
+                  <td className="text-ink tabular-nums">
+                    {row.present} of {Math.max(workingDays, row.present)}
+                  </td>
+                  <td className={cn("pr-6 pl-2.5 tabular-nums", row.absent > 0 ? "text-ink" : "text-ink-tertiary")}>
+                    {row.absent}
+                  </td>
+                </tr>
               ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="flex flex-col">
-          <CardHeader className="items-center pb-4">
-            <CardTitle>Agency Attendance</CardTitle>
-            <CardDescription>Attendance rate by agency</CardDescription>
-          </CardHeader>
-          <CardContent className="pb-0">
-            <ChartContainer
-              config={{ attendance: { label: "Attendance", color: "hsl(221, 83%, 53%)" } }}
-              className="mx-auto aspect-square h-[250px]"
-            >
-              <RadarChart data={agencyAttendance} margin={{ top: 10, bottom: 10, left: 30, right: 30 }} outerRadius={80}>
-                <ChartTooltip cursor={false} content={<ChartTooltipContent indicator="line" />} />
-                <PolarAngleAxis dataKey="agency" tick={{ fontSize: 11 }} />
-                <PolarGrid />
-                <Radar dataKey="attendance" fill="hsl(221, 83%, 53%)" fillOpacity={0.6} stroke="hsl(221, 83%, 53%)" strokeWidth={2} />
-              </RadarChart>
-            </ChartContainer>
-          </CardContent>
-        </Card>
-      </div>
-
-      {!isLoading && records.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm font-medium">Total hours by employee (top 10)</CardTitle>
-          </CardHeader>
-          <CardContent className="h-80">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={hoursPerEmployee} layout="vertical" margin={{ left: 24 }}>
-                <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                <XAxis type="number" fontSize={12} tickLine={false} />
-                <YAxis type="category" dataKey="name" fontSize={12} tickLine={false} width={120} />
-                <Tooltip formatter={(value) => formatHours(Number(value))} />
-                <Bar dataKey="hours" fill="oklch(0.488 0.243 264.376)" radius={[0, 4, 4, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-      )}
+            </tbody>
+          </table>
+          {pageRows.length === 0 && (
+            <p className="px-6 py-12 text-center text-sm text-ink-tertiary">
+              {isLoading
+                ? "Loading the report…"
+                : view === "late"
+                  ? "No one was late on two or more days in this period."
+                  : view === "absent"
+                    ? "No one was absent in this period."
+                    : "No team members match your search."}
+            </p>
+          )}
+        </div>
+        <Pager
+          page={currentPage}
+          pageSize={PAGE_SIZE}
+          total={visible.length}
+          onPageChange={setPage}
+          className="border-t border-line px-6 py-4"
+        />
+      </SectionCard>
     </div>
   )
 }
 
-const lineChartConfig = {
-  onTime: { label: "On Time", color: "hsl(142, 76%, 36%)" },
-  late: { label: "Late", color: "hsl(48, 96%, 53%)" },
-  total: { label: "Total Attendance", color: "hsl(221, 83%, 53%)" },
-} satisfies ChartConfig
-
-function AttendanceLineChart({
+/** Recent weeks as a list, then the months of this year. */
+function PeriodPicker({
   timeframe,
-  buckets,
-  periodLabel,
+  start,
+  onSelect,
 }: {
   timeframe: Timeframe
-  buckets: Bucket[]
-  periodLabel: string
+  start: Date
+  onSelect: (timeframe: Timeframe, date: Date) => void
 }) {
-  const [activeChart, setActiveChart] = useState<keyof typeof lineChartConfig>("total")
-
-  const totals = useMemo(
-    () => ({
-      onTime: buckets.reduce((sum, b) => sum + b.onTime, 0),
-      late: buckets.reduce((sum, b) => sum + b.late, 0),
-      total: buckets.reduce((sum, b) => sum + b.onTime + b.late, 0),
-    }),
-    [buckets]
-  )
-
-  const chartData = buckets.map((b) => ({ label: b.label, onTime: b.onTime, late: b.late, total: b.onTime + b.late }))
+  const today = new Date()
+  const weeks = [0, 1, 2, 3].map((ago) => ({
+    start: startOfWeek(subDays(today, ago * 7), { weekStartsOn: 1 }),
+    label: ago === 0 ? "This week" : ago === 1 ? "Last week" : `${ago} weeks ago`,
+  }))
+  const months = Array.from({ length: 12 }, (_, month) => new Date(today.getFullYear(), month, 1))
 
   return (
-    <Card className="flex flex-col gap-0 p-0 overflow-hidden">
-      <CardHeader className="flex flex-col items-stretch border-b p-0 sm:flex-row">
-        <div className="flex flex-1 flex-col justify-center gap-1 px-6 py-5 sm:py-6">
-          <CardTitle>
-            {timeframe === "week" && "Weekly Attendance Breakdown"}
-            {timeframe === "month" && "Monthly Attendance Breakdown"}
-            {timeframe === "year" && "Yearly Attendance Breakdown"}
-          </CardTitle>
-          <CardDescription>
-            Trend analysis for <span className="font-medium text-foreground">{periodLabel}</span>
-          </CardDescription>
+    <div className="p-3">
+      <p className="px-3 pt-2 pb-3 font-heading text-lg leading-[26px] font-semibold text-ink">Choose a period</p>
+      <ul>
+        {weeks.map((week) => {
+          const selected = timeframe === "week" && isSameDay(week.start, start)
+          return (
+            <li key={week.label}>
+              <button
+                type="button"
+                aria-pressed={selected}
+                onClick={() => onSelect("week", week.start)}
+                className={cn(
+                  "flex w-full items-center justify-between rounded-[14px] px-3 py-2 text-left outline-none transition-colors hover:bg-canvas focus-visible:ring-3 focus-visible:ring-ring/40",
+                  selected && "bg-brand-subtle hover:bg-brand-subtle"
+                )}
+              >
+                <span>
+                  <span className="block text-sm leading-5 font-medium text-ink">{week.label}</span>
+                  <span className="block text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
+                    {periodLabel("week", week.start)}
+                  </span>
+                </span>
+                {selected && <Check className="size-5 text-brand" aria-hidden="true" />}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      <div className="mx-3 mt-2 border-t border-line pt-4 pb-3">
+        <p className="text-xs leading-4 font-semibold tracking-[0.2px] text-ink-secondary">Or pick a month</p>
+        <div className="grid grid-cols-6 gap-1.5 pt-3">
+          {months.map((month) => {
+            const selected = timeframe === "month" && isSameDay(month, start)
+            return (
+              <button
+                key={month.getMonth()}
+                type="button"
+                aria-pressed={selected}
+                aria-label={format(month, "MMMM yyyy")}
+                disabled={month > today}
+                onClick={() => onSelect("month", month)}
+                className={cn(
+                  "h-[38px] rounded-xl border border-line text-xs leading-4 font-semibold tracking-[0.2px] text-ink outline-none transition-colors hover:border-line-strong focus-visible:ring-3 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:text-ink-tertiary disabled:opacity-50",
+                  selected ? "border-brand bg-brand-subtle" : "bg-card"
+                )}
+              >
+                {format(month, "MMM")}
+              </button>
+            )
+          })}
         </div>
-        <div className="flex">
-          {(["onTime", "late", "total"] as const).map((key) => (
-            <button
-              key={key}
-              data-active={activeChart === key}
-              className="relative flex flex-1 flex-col justify-center gap-1 border-t px-6 py-4 text-left even:border-l data-[active=true]:bg-muted/50 sm:border-l sm:border-t-0 sm:px-8 sm:py-6"
-              onClick={() => setActiveChart(key)}
-            >
-              <span className="text-xs text-muted-foreground whitespace-nowrap">{lineChartConfig[key].label}</span>
-              <span className="text-lg font-bold leading-none sm:text-3xl">{totals[key].toLocaleString()}</span>
-            </button>
+      </div>
+    </div>
+  )
+}
+
+function Callout({ tone, count, label }: { tone: Tone; count: number; label: string }) {
+  return (
+    <p className={cn("flex items-center gap-2 rounded-[14px] px-3.5 py-2", TONE_CLASS[tone])}>
+      <span className="text-[22px] leading-7 font-light text-ink tabular-nums">{count}</span>
+      <span className="text-[13px] leading-[18px] font-normal tracking-[0.1px] text-ink-secondary">{label}</span>
+    </p>
+  )
+}
+
+const share = (count: number, total: number) => (total > 0 ? Math.round((count / total) * 100) : 0)
+
+/** Ring of the four arrival bands with the early share in the middle. */
+function BandDonut({ bands, title, range }: { bands: BandCounts; title: string; range: string }) {
+  const total = bands.reduce((sum, n) => sum + n, 0)
+  const radius = 65
+  const circumference = 2 * Math.PI * radius
+  const gap = 3
+  let offset = 0
+  return (
+    <figure className="flex flex-col items-center">
+      <div className="relative size-[156px]">
+        <svg viewBox="0 0 156 156" className="size-full -rotate-90" role="img" aria-label={`${title}: ${ARRIVAL_BANDS.map((b, i) => `${b.label} ${share(bands[i], total)}%`).join(", ")}`}>
+          <circle cx="78" cy="78" r={radius} fill="none" stroke="var(--hr-bg-subtle)" strokeWidth="26" />
+          {total > 0 &&
+            ARRIVAL_BANDS.map((band, i) => {
+              const length = (bands[i] / total) * circumference
+              const dash = Math.max(length - (bands[i] === total ? 0 : gap), 0)
+              const segment = (
+                <circle
+                  key={band.key}
+                  cx="78"
+                  cy="78"
+                  r={radius}
+                  fill="none"
+                  stroke={band.color}
+                  strokeWidth="26"
+                  strokeDasharray={`${dash} ${circumference - dash}`}
+                  strokeDashoffset={-offset}
+                />
+              )
+              offset += length
+              return bands[i] > 0 ? segment : null
+            })}
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-[34px] leading-none font-light tracking-[-1.02px] text-ink tabular-nums">
+            {total > 0 ? `${share(bands[0], total)}%` : "—"}
+          </span>
+          <span className="pt-0.5 text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">early</span>
+        </div>
+      </div>
+      <figcaption className="pt-4 text-center">
+        <span className="block text-sm leading-5 font-medium text-ink">{title}</span>
+        <span className="block text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">{range}</span>
+      </figcaption>
+    </figure>
+  )
+}
+
+function changeTone(bandIndex: number, change: number): Tone {
+  if (change === 0) return "neutral"
+  // More early arrivals is good news; more of any late band is not.
+  return (bandIndex === 0) === change > 0 ? "success" : "warning"
+}
+
+function ArrivalBandsCard({
+  bands,
+  previousBands,
+  thisLabel,
+  lastLabel,
+  thisRange,
+  lastRange,
+}: {
+  bands: BandCounts
+  previousBands: BandCounts
+  thisLabel: string
+  lastLabel: string
+  thisRange: string
+  lastRange: string
+}) {
+  const total = bands.reduce((sum, n) => sum + n, 0)
+  const previousTotal = previousBands.reduce((sum, n) => sum + n, 0)
+  return (
+    <SectionCard className="p-6">
+      <SectionHeader icon={Clock} title="Arrival times" />
+      <p className="pt-4 text-sm leading-5 text-ink-secondary">Share of clock-ins in each time band</p>
+      <div className="flex flex-col gap-8 pt-6 lg:flex-row lg:items-start">
+        <div className="flex shrink-0 justify-around gap-8 lg:justify-start lg:gap-[50px] lg:px-[22px] lg:pt-1">
+          <BandDonut bands={bands} title={thisLabel} range={thisRange} />
+          <BandDonut bands={previousBands} title={lastLabel} range={lastRange} />
+        </div>
+        <table className="w-full min-w-0 flex-1 text-left">
+          <thead>
+            <tr className="border-b border-line text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary [&>th]:pb-2.5 [&>th]:font-normal">
+              <th>Time band</th>
+              <th>{thisLabel}</th>
+              <th className="text-right">Change</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ARRIVAL_BANDS.map((band, i) => {
+              const now = share(bands[i], total)
+              const change = now - share(previousBands[i], previousTotal)
+              return (
+                <tr key={band.key} className="border-b border-line last:border-0 [&>td]:py-[7px]">
+                  <td>
+                    <span className="flex items-center gap-2">
+                      <span className="size-2.5 shrink-0 rounded-full" style={{ background: band.color }} />
+                      <span>
+                        <span className="block text-sm leading-5 font-medium text-ink">{band.label}</span>
+                        <span className="block text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">{band.range}</span>
+                      </span>
+                    </span>
+                  </td>
+                  <td className="text-base leading-6 font-medium text-ink tabular-nums">{total > 0 ? `${now}%` : "—"}</td>
+                  <td className="text-right">
+                    {total > 0 && previousTotal > 0 ? (
+                      <TonePill tone={changeTone(i, change)} className="px-2.5 py-1 tabular-nums">
+                        {change > 0 ? "+" : change < 0 ? "−" : ""}
+                        {Math.abs(change)}%
+                      </TonePill>
+                    ) : (
+                      <span className="text-ink-tertiary">—</span>
+                    )}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </SectionCard>
+  )
+}
+
+function PeriodComparisonCard({
+  title,
+  bands,
+  previousBands,
+  thisRange,
+  lastRange,
+}: {
+  title: string
+  bands: BandCounts
+  previousBands: BandCounts
+  thisRange: string
+  lastRange: string
+}) {
+  const max = Math.max(...bands, ...previousBands, 1)
+  const height = (value: number) => `${Math.max((value / max) * 132, value > 0 ? 4 : 0)}px`
+  return (
+    <SectionCard className="p-6">
+      <SectionHeader icon={BarChart3} title={title} />
+      <p className="pt-4 text-sm leading-5 text-ink-secondary">Number of clock-ins in each band</p>
+      <ul className="flex flex-wrap gap-x-6 gap-y-1 pt-4 text-[13px] leading-[18px] tracking-[0.1px] text-ink-secondary">
+        <li className="flex items-center gap-1.5">
+          <span className="size-2.5 rounded-[3px] bg-brand" />
+          {thisRange}
+        </li>
+        <li className="flex items-center gap-1.5">
+          <span className="size-2.5 rounded-[3px] bg-brand-200" />
+          {lastRange}
+        </li>
+      </ul>
+      <div className="relative mt-6 h-40">
+        <div aria-hidden="true" className="absolute inset-0 flex flex-col justify-between">
+          {[0, 1, 2].map((line) => (
+            <span key={line} className="border-t border-dashed border-line" />
           ))}
         </div>
-      </CardHeader>
-      <CardContent className="px-2 sm:p-6">
-        <ChartContainer config={lineChartConfig} className="aspect-auto h-[250px] w-full">
-          <LineChart accessibilityLayer data={chartData} margin={{ left: 12, right: 12 }}>
-            <CartesianGrid vertical={false} />
-            <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} interval={0} />
-            <YAxis hide padding={{ top: 30 }} />
-            <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-            <Line
-              dataKey="onTime"
-              type="monotone"
-              stroke={lineChartConfig.onTime.color}
-              strokeWidth={2}
-              dot={true}
-              strokeOpacity={activeChart === "onTime" ? 1 : 0.5}
-            />
-            <Line
-              dataKey="late"
-              type="monotone"
-              stroke={lineChartConfig.late.color}
-              strokeWidth={2}
-              dot={true}
-              strokeOpacity={activeChart === "late" ? 1 : 0.5}
-            />
-            <Line
-              dataKey="total"
-              type="monotone"
-              stroke={lineChartConfig.total.color}
-              strokeWidth={2}
-              dot={true}
-              strokeOpacity={activeChart === "total" ? 1 : 0.5}
-            />
-          </LineChart>
-        </ChartContainer>
-      </CardContent>
-    </Card>
+        <div className="relative grid h-full grid-cols-4 items-end">
+          {ARRIVAL_BANDS.map((band, i) => (
+            <div key={band.key} className="flex items-end justify-center gap-1.5">
+              {[
+                { value: bands[i], bar: "bg-brand", text: "text-ink" },
+                { value: previousBands[i], bar: "bg-brand-200", text: "text-ink-tertiary" },
+              ].map((series, j) => (
+                <div key={j} className="flex w-[30px] flex-col items-center gap-1">
+                  <span className={cn("text-xs leading-4 font-semibold tracking-[0.2px] tabular-nums", series.text)}>
+                    {series.value}
+                  </span>
+                  <span className={cn("w-full rounded-t-lg rounded-b-[3px]", series.bar)} style={{ height: height(series.value) }} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-4 pt-3 text-center text-sm leading-5 font-medium text-ink">
+        {ARRIVAL_BANDS.map((band) => (
+          <span key={band.key}>{band.label}</span>
+        ))}
+      </div>
+    </SectionCard>
   )
 }

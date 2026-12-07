@@ -183,11 +183,11 @@ export default function MyAttendancePage() {
         <div className="bg-grid-ink pointer-events-none absolute inset-0" />
         <CardContent className="relative flex flex-col items-center gap-5 text-center sm:items-stretch sm:text-left">
           <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2 font-mono text-[10px] tracking-widest text-[#FF8B98] uppercase">
+            <div className="flex items-center gap-2 font-mono text-[10px] tracking-widest text-[#B2C3E2] uppercase">
               {isClockedIn && (
                 <span className="relative flex size-1.5">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#FF3B54] opacity-75" />
-                  <span className="relative inline-flex size-1.5 rounded-full bg-[#FF3B54]" />
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#B2C3E2] opacity-75" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-[#B2C3E2]" />
                 </span>
               )}
               {isClockedIn ? "On the clock" : "Not clocked in"}

@@ -232,6 +232,23 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
+  /** One PATCH for everything the agency editor holds: details, WiFi rules and geofence. */
+  saveAgency: (
+    id: string,
+    body: {
+      name: string
+      agency_code: string | null
+      address: string | null
+      network_config: Agency["network_config"]
+      latitude: number | null
+      longitude: number | null
+      geofence_radius_m: number | null
+    },
+  ) =>
+    apiFetch<Agency>(`/agencies/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   deleteAgency: (id: string) => apiFetch<undefined>(`/agencies/${id}`, { method: "DELETE" }),
   updateAgencyNetworkConfig: (id: string, network_config: Agency["network_config"]) =>
     apiFetch<Agency>(`/agencies/${id}`, {

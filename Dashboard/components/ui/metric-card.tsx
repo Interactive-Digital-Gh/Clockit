@@ -33,7 +33,7 @@ export function MetricCard({
   return (
     <Card
       className={cn(
-        "relative overflow-hidden py-4.5",
+        "relative overflow-hidden",
         isHero && "surface-ink border-none text-white",
         className
       )}
@@ -43,14 +43,14 @@ export function MetricCard({
         <div className="flex items-center justify-between gap-2">
           <div
             className={cn(
-              "flex items-center gap-1.5 font-mono text-[10px] tracking-widest uppercase",
-              isHero ? "text-[#FF8B98]" : "text-muted-foreground"
+              "flex items-center gap-1.5 text-sm font-medium",
+              isHero ? "text-[#B2C3E2]" : "text-muted-foreground"
             )}
           >
             {isHero && (
               <span className="relative flex size-1.5">
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#FF3B54] opacity-75" />
-                <span className="relative inline-flex size-1.5 rounded-full bg-[#FF3B54]" />
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#B2C3E2] opacity-75" />
+                <span className="relative inline-flex size-1.5 rounded-full bg-[#B2C3E2]" />
               </span>
             )}
             {title}
@@ -66,7 +66,7 @@ export function MetricCard({
           <>
             <div
               className={cn(
-                "font-mono text-[34px] leading-none tracking-tight",
+                "text-[44px] leading-none font-light tracking-[-1.3px]",
                 isHero ? "text-white" : "text-foreground",
                 valueClassName
               )}
@@ -74,7 +74,7 @@ export function MetricCard({
               {value}
             </div>
             {subtitle && (
-              <p className={cn("text-[11.5px]", isHero ? "text-white/50" : "text-muted-foreground")}>
+              <p className={cn("text-[13px]", isHero ? "text-white/80" : "text-ink-secondary")}>
                 {subtitle}
               </p>
             )}

@@ -12,14 +12,14 @@ interface StatusBadgeProps {
 export function StatusBadge({ status, className, variant = "default" }: StatusBadgeProps) {
   const config = ATTENDANCE_STATUS[status as AttendanceStatusKey] || {
     label: status,
-    badgeClass: "bg-gray-50 text-gray-700 border-gray-200",
+    badgeClass: "bg-neutral-bg text-neutral-text border-transparent",
   }
 
   if (variant === "pill") {
     return (
       <span
         className={cn(
-          "px-2.5 py-0.5 rounded-full text-xs font-semibold border shadow-xs transition-colors",
+          "inline-flex rounded-full border px-2 py-[3px] text-xs leading-4 font-semibold tracking-[0.2px] whitespace-nowrap",
           config.badgeClass,
           className
         )}
@@ -33,7 +33,7 @@ export function StatusBadge({ status, className, variant = "default" }: StatusBa
     <Badge
       variant="outline"
       className={cn(
-        "rounded-md font-bold px-2.5 py-0.5 shadow-xs transition-colors",
+        "rounded-full px-2 py-[3px] font-semibold tracking-[0.2px]",
         config.badgeClass,
         className
       )}

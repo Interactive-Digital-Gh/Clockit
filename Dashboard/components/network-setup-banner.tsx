@@ -60,7 +60,7 @@ export function NetworkSetupBanner() {
         : `${names[0]} and ${names.length - 1} other agencies`
 
   return (
-    <div className="mx-4 mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
       <TriangleAlert className="h-4 w-4 shrink-0 text-amber-600" />
       <span className="flex-1 min-w-[16rem]">
         <b>{label}</b> {unconfigured.length === 1 ? "has" : "have"} no office network or GPS location

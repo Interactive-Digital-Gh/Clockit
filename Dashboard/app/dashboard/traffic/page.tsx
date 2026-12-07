@@ -1,28 +1,29 @@
 "use client"
 
-import { useEffect, useId, useState } from "react"
+import { useId, useState } from "react"
+import Link from "next/link"
 import { toast } from "sonner"
-import { CalendarClock, RefreshCw, UsersRound, UserCheck } from "lucide-react"
-import { format, parseISO } from "date-fns"
+import { Calendar, Check, Home, MapPin, MoreHorizontal, RefreshCw } from "lucide-react"
+import { format, parseISO, subDays } from "date-fns"
 
 import { ExportOptions } from "@/components/export-menu"
 import { RequireRole } from "@/components/require-role"
 import { TrafficDateControl } from "@/components/traffic-date-control"
 import { TrafficHandover } from "@/components/traffic-handover"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { DataTable, type ColumnDef } from "@/components/ui/data-table"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { MetricsGrid } from "@/components/ui/metric-card"
 import { PageHeader } from "@/components/ui/page-header"
 import { SearchInput } from "@/components/ui/search-input"
+import { FilterChip, InitialsAvatar, Pager, PersonCell, SectionCard, SectionHeader, TonePill } from "@/components/ui/section-card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { StatusBadge } from "@/components/ui/status-badge"
+import { useTrafficDays } from "@/hooks/use-traffic"
 import { api } from "@/lib/api"
+import { clockOf, dateKey, workWeek } from "@/lib/attendance-insights"
+import { isLate, planKind } from "@/lib/traffic-plan"
 import { downloadTrafficReport, initialTrafficReportRange } from "@/lib/traffic-reports"
-import { formatDate, formatTime, getInitials } from "@/lib/utils"
+import { cn, formatDate } from "@/lib/utils"
 import type { StaffLocation, TrafficCoverage, TrafficEmployee } from "@/lib/types"
 
 const locationLabels: Record<StaffLocation, string> = {
@@ -33,53 +34,10 @@ const locationLabels: Record<StaffLocation, string> = {
   off: "Off duty",
 }
 
-const columns: ColumnDef<TrafficEmployee>[] = [
-  {
-    key: "name",
-    header: "Employee",
-    render: (row) => (
-      <div className="flex min-w-44 items-center gap-3">
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-          {getInitials(row.name)}
-        </div>
-        <div className="flex flex-col">
-          <span className="font-medium text-foreground">{row.name}</span>
-          <span className="text-xs text-muted-foreground">{row.agency}</span>
-        </div>
-      </div>
-    ),
-  },
-  { key: "planned", header: "Scheduled", render: (row) => row.planned },
-  {
-    key: "location",
-    header: "Recorded location",
-    render: (row) => row.clock_in
-      ? <Badge variant="outline" className={row.location === "On-site"
-          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-          : "border-amber-200 bg-amber-50 text-amber-700"
-        }>{row.location}</Badge>
-      : <span className="text-muted-foreground">{row.location}</span>,
-  },
-  { key: "clock_in", header: "Clock in", className: "whitespace-nowrap", headerClassName: "whitespace-nowrap", render: (row) => formatTime(row.clock_in) },
-  { key: "clock_out", header: "Clock out", className: "whitespace-nowrap", headerClassName: "whitespace-nowrap", render: (row) => formatTime(row.clock_out) },
-  {
-    key: "status",
-    header: "Status",
-    className: "whitespace-nowrap",
-    render: (row) => row.clock_in ? <StatusBadge status={row.status ?? "present"} variant="pill" /> : "—",
-  },
-  {
-    key: "schedule_check",
-    header: "Schedule check",
-    render: ({ work_day, schedule_check }) => work_day.reconciled_location
-      ? (
-        <Badge variant="secondary" title={work_day.reconciliation_note ?? undefined}>
-          {schedule_check ?? locationLabels[work_day.reconciled_location]}
-        </Badge>
-      )
-      : <span className="text-muted-foreground">{schedule_check ?? "—"}</span>,
-  },
-]
+const PAGE_SIZE = 8
+const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`
+
+type StatusFilter = "all" | "in" | "pending" | "late"
 
 export default function TrafficPage() {
   return (
@@ -92,82 +50,276 @@ export default function TrafficPage() {
 function TrafficPageContent({ coverage, canDelegate }: { coverage?: TrafficCoverage | null; canDelegate: boolean }) {
   const [date, setDate] = useState(() => coverage ? parseISO(new Date().toISOString().slice(0, 10)) : new Date())
   const [search, setSearch] = useState("")
-  const [result, setResult] = useState<{ day: string; employees: TrafficEmployee[] } | null>(null)
-  const [error, setError] = useState("")
-  const [refresh, setRefresh] = useState(0)
-  const day = format(date, "yyyy-MM-dd")
-  useEffect(() => {
-    let current = true
-    api.trafficDay(day).then((data) => {
-      if (current) setResult(data)
-    }).catch((err: Error) => {
-      if (current) setError(err.message || "Unable to load attendance.")
-    })
-    return () => { current = false }
-  }, [day, refresh])
-  const employees = result?.day === day ? result.employees : []
-  const loading = !error && result?.day !== day
-  const query = search.trim().toLowerCase()
-  const filtered = employees.filter((row) => row.name.toLowerCase().includes(query))
+  const [filter, setFilter] = useState<StatusFilter>("all")
+  const [everyone, setEveryone] = useState(false)
+  const [page, setPage] = useState(1)
 
-  function reload() {
-    setError("")
-    setRefresh((n) => n + 1)
+  const day = format(date, "yyyy-MM-dd")
+  const isToday = day === dateKey(new Date())
+  const week = workWeek(date)
+  const weekKeys = week.map((d) => format(d, "yyyy-MM-dd"))
+  const lastWeekKey = format(subDays(date, 7), "yyyy-MM-dd")
+  const { byDay, loading, reload } = useTrafficDays([...new Set([...weekKeys, day, lastWeekKey])])
+
+  const employees = byDay[day] ?? []
+  const failed = !loading && byDay[day] === null
+  const home = employees.filter((row) => planKind(row) === "home")
+  const homeCount = (key: string) => byDay[key]?.filter((row) => planKind(row) === "home").length ?? null
+  const weekCounts = weekKeys.map(homeCount)
+  const peak = Math.max(0, ...weekCounts.map((n) => n ?? 0))
+  const busiest = peak > 0 ? week[weekCounts.indexOf(peak)] : null
+  const lastWeekCount = homeCount(lastWeekKey)
+  const weekday = format(date, "EEEE")
+
+  const homeLate = home.filter(isLate).length
+  const homeOnTime = home.filter((row) => row.clock_in).length - homeLate
+  const homePending = home.length - homeOnTime - homeLate
+
+  const officePlanned = employees.filter((row) => planKind(row) === "office").length
+  const onSite = employees.filter((row) => row.clock_in && row.location !== "Remote / unverified").length
+
+  const homeDays = new Map<string, string[]>()
+  weekKeys.forEach((key, index) => {
+    for (const row of byDay[key] ?? []) {
+      if (planKind(row) !== "home") continue
+      homeDays.set(row.id, [...(homeDays.get(row.id) ?? []), format(week[index], "EEE")])
+    }
+  })
+
+  const query = search.trim().toLowerCase()
+  const scope = (everyone ? employees : home).filter((row) => row.name.toLowerCase().includes(query))
+  const counts = {
+    all: scope.length,
+    in: scope.filter((row) => row.clock_in).length,
+    pending: scope.filter((row) => !row.clock_in).length,
+    late: scope.filter(isLate).length,
   }
+  const rows = scope.filter((row) =>
+    filter === "in" ? !!row.clock_in : filter === "pending" ? !row.clock_in : filter === "late" ? isLate(row) : true
+  )
+  const visible = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const chips: [StatusFilter, string][] = [["all", "All"], ["in", "Clocked in"], ["pending", "Not yet"], ["late", "Late"]]
+  const suffix = isToday ? " today" : ""
+
+  let comparison: string | null = null
+  if (!loading && lastWeekCount !== null) {
+    const diff = home.length - lastWeekCount
+    comparison = diff === 0 ? `Same as last ${weekday}` : `${Math.abs(diff)} ${diff > 0 ? "more" : "fewer"} than last ${weekday}`
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-4">
       <PageHeader
-        title="Traffic"
-        description="Assign work locations and reconcile attendance for Interactive Digital."
-        className="flex-col items-start gap-3 sm:flex-row sm:items-center"
+        title={isToday ? "Today at Interactive Digital" : format(date, "EEEE, d MMMM")}
+        description={isToday ? format(date, "EEEE, d MMMM") : "Interactive Digital · planned and recorded work locations"}
       >
+        <TrafficDateControl label="Attendance date" date={date} coverage={coverage} onChange={(next) => {
+          setDate(next)
+          setPage(1)
+        }} />
         {canDelegate && <TrafficHandover />}
         <TrafficReportExport coverage={coverage} />
       </PageHeader>
       {coverage && (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm leading-5 text-ink-secondary">
           You’re covering Traffic from {formatDate(coverage.start_date)} to {formatDate(coverage.end_date)}.
         </p>
       )}
-      <MetricsGrid
-        className="lg:grid-cols-3"
-        isLoading={loading}
-        metrics={[
-          { title: "Clocked in", value: employees.filter((row) => row.clock_in).length, icon: UserCheck, tone: "hero" },
-          { title: "Open shifts", value: employees.filter((row) => row.clock_in && !row.clock_out).length, icon: CalendarClock },
-          { title: "Employees", value: employees.length, icon: UsersRound },
-        ]}
-      />
-      <div className="flex flex-wrap items-center gap-3">
-        <SearchInput
-          inputId="traffic-search"
-          containerClassName="w-full flex-none sm:w-auto sm:flex-1"
-          placeholder="Search by employee name…"
-          aria-label="Search by employee name"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-        <TrafficDateControl label="Attendance date" date={date} coverage={coverage} onChange={(next) => {
-          setError("")
-          setDate(next)
-        }} />
-        <Button variant="outline" onClick={reload}><RefreshCw />Refresh</Button>
+
+      <div className="grid items-stretch gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
+        <SectionCard className="p-6">
+          <SectionHeader icon={Home} title={`Working from home${suffix}`} />
+          <div className="mt-8 grid gap-6 sm:grid-cols-2">
+            <div>
+              <p className="flex items-end gap-3">
+                <span className="text-[72px] leading-none font-light tracking-[-2.16px] text-ink">{loading ? "–" : home.length}</span>
+                <span className="pb-1.5 text-base leading-6 text-ink-tertiary">of {people(employees.length)}</span>
+              </p>
+              {comparison && (
+                <span className="mt-5 inline-flex rounded-full bg-inverse px-2.5 py-[5px] text-xs leading-4 font-semibold tracking-[0.2px] text-white">
+                  {comparison}
+                </span>
+              )}
+              <div className="mt-6 flex h-10 items-center">
+                {home.slice(0, 6).map((row) => (
+                  <InitialsAvatar key={row.id} name={row.name} className="-mr-2.5 size-10 ring-2 ring-card" />
+                ))}
+                {home.length > 6 && (
+                  <span className="flex size-10 items-center justify-center rounded-full bg-inverse text-xs leading-4 font-semibold tracking-[0.2px] text-white ring-2 ring-card">
+                    +{home.length - 6}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-col">
+              <p className="text-sm leading-5 text-ink-secondary">
+                {loading ? " " : busiest
+                  ? `Busiest home day this week is ${format(busiest, "EEEE")}, with ${people(peak)}.`
+                  : "No home days are planned this week."}
+              </p>
+              <div className="mt-auto flex items-end justify-between gap-3 pt-4" role="img" aria-label="People working from home each day this week">
+                {week.map((d, index) => {
+                  const count = weekCounts[index]
+                  const current = weekKeys[index] === day
+                  return (
+                    <div key={weekKeys[index]} className="flex w-9 flex-col items-center gap-1.5">
+                      <span className={cn("text-xs leading-4 font-semibold tracking-[0.2px]", current ? "text-ink" : "text-ink-tertiary")}>
+                        {count ?? "–"}
+                      </span>
+                      <div
+                        className={cn("w-full rounded-t-[10px] rounded-b-[4px]", current ? "bg-brand" : "bg-brand-300")}
+                        style={{ height: Math.max(4, peak ? ((count ?? 0) / peak) * 120 : 4) }}
+                      />
+                      <span className={cn("text-xs leading-4 tracking-[0.2px]", current ? "text-ink" : "text-ink-tertiary")}>
+                        {format(d, "EEE")}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        </SectionCard>
+
+        <SectionCard className="p-6">
+          <SectionHeader icon={Check} title="Clocked in from home" />
+          <p className="mt-4 text-sm leading-5 text-ink-secondary">Of the people on {isToday ? "today’s" : "this day’s"} home-day schedule.</p>
+          <div className="mt-10 flex items-center gap-6">
+            <HomeDonut onTime={homeOnTime} late={homeLate} total={home.length} />
+            <dl className="flex min-w-0 flex-1 flex-col gap-2.5">
+              {([["On time", homeOnTime, "bg-brand"], ["Late", homeLate, "bg-warning-solid"], ["Not yet", homePending, "bg-subtle"]] as const).map(([label, value, dot]) => (
+                <div key={label} className="flex items-center gap-1.5">
+                  <span aria-hidden="true" className={cn("size-2 rounded-full", dot)} />
+                  <dt className="flex-1 text-[13px] leading-[18px] tracking-[0.1px] text-ink-secondary">{label}</dt>
+                  <dd className="text-sm leading-5 font-medium text-ink">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </SectionCard>
+
+        <section className="surface-ink relative overflow-hidden rounded-[28px] border border-white/35 p-6 text-white shadow-[0_18px_40px_-14px_rgba(33,75,146,0.3)]">
+          <h2 className="flex items-center gap-2.5 pt-1.5 font-heading text-lg leading-[26px] font-semibold">
+            <MapPin className="size-[22px]" aria-hidden="true" />
+            In the office
+          </h2>
+          <p className="mt-8 text-[72px] leading-none font-light tracking-[-2.16px]">{loading ? "–" : onSite}</p>
+          <p className="mt-1.5 text-base leading-6 text-white/85">clocked in on-site, of {officePlanned} planned</p>
+          <div className="mt-4 h-2.5 overflow-hidden rounded-[5px] bg-white/20">
+            <div className="h-full rounded-[5px] bg-white" style={{ width: `${officePlanned ? Math.min(100, (onSite / officePlanned) * 100) : 0}%` }} />
+          </div>
+          <p className="mt-5 text-sm leading-5 text-white/[0.78]">
+            {busiest
+              ? `${format(busiest, "EEEE")} is the quietest office day this week, with ${people(peak)} at home.`
+              : "Everyone with a schedule is planned in the office this week."}
+          </p>
+        </section>
       </div>
-      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> :
-        <DataTable
-          data={filtered}
-          columns={[...columns, {
-            key: "edit",
-            header: "Actions",
-            align: "right",
-            render: (row) => <WorkDayEditor key={row.id} employee={row} day={day} onSaved={reload} />,
-          }]}
-          isLoading={loading}
-          pagination
-          pageSize={20}
-          emptyMessage="No employees matching your criteria."
-        />
-      }
+
+      <SectionCard>
+        <div className="p-6 pb-4">
+          <SectionHeader icon={Home} title={everyone ? `Everyone${suffix}` : `Working from home${suffix}`}>
+            <SearchInput
+              inputId="traffic-search"
+              containerClassName="w-full sm:w-60"
+              placeholder="Search by name"
+              aria-label="Search by employee name"
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value)
+                setPage(1)
+              }}
+            />
+            <Button variant="outline" size="icon" aria-label="Refresh" onClick={reload}><RefreshCw /></Button>
+            <Button variant="outline" nativeButton={false} render={<Link href="/dashboard/traffic/schedules" />}>
+              <Calendar />Edit schedules
+            </Button>
+          </SectionHeader>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {chips.map(([key, label]) => (
+              <FilterChip key={key} active={filter === key} onClick={() => {
+                setFilter(key)
+                setPage(1)
+              }}>
+                {label} {counts[key]}
+              </FilterChip>
+            ))}
+            <FilterChip className="ml-auto" active={everyone} onClick={() => {
+              setEveryone(!everyone)
+              setPage(1)
+            }}>
+              Show everyone {employees.length}
+            </FilterChip>
+          </div>
+        </div>
+        {failed ? (
+          <p role="alert" className="border-t border-line px-6 py-10 text-center text-sm text-alert">
+            Unable to load attendance for this date.
+          </p>
+        ) : (
+          <div className="overflow-x-auto border-t border-line">
+            <table className="w-full min-w-[920px] text-left text-sm leading-5 text-ink">
+              <thead>
+                <tr className="border-b border-line text-ink-tertiary [&>th]:px-6 [&>th]:py-3.5 [&>th]:font-normal">
+                  <th>Name</th>
+                  <th>{everyone ? "Planned" : "Home days"}</th>
+                  <th>Clock-in</th>
+                  <th>Clock-out</th>
+                  <th>Schedule check</th>
+                  <th>Status</th>
+                  <th><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody className="[&>tr]:border-b [&>tr]:border-line [&>tr>td]:px-6 [&>tr>td]:py-3.5">
+                {visible.map((row) => (
+                  <tr key={row.id}>
+                    <td><PersonCell name={row.name} detail={row.agency} /></td>
+                    <td>{everyone ? row.planned : homeDays.get(row.id)?.join(", ") ?? "—"}</td>
+                    <td className="whitespace-nowrap">{row.clock_in ? clockOf(row.clock_in) : "—"}</td>
+                    <td className="whitespace-nowrap">{row.clock_out ? clockOf(row.clock_out) : <span className="text-ink-tertiary">—</span>}</td>
+                    <td className={cn(!row.work_day.reconciled_location && "text-ink-secondary")} title={row.work_day.reconciliation_note ?? undefined}>
+                      {row.schedule_check ?? "—"}
+                    </td>
+                    <td>
+                      {!row.clock_in ? <TonePill tone="neutral">Not yet</TonePill>
+                        : isLate(row) ? <TonePill tone="warning">Late</TonePill>
+                        : <TonePill tone="success">Clocked in</TonePill>}
+                    </td>
+                    <td className="text-right"><WorkDayEditor key={row.id} employee={row} day={day} onSaved={reload} /></td>
+                  </tr>
+                ))}
+                {visible.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="py-10! text-center text-ink-tertiary">
+                      {loading ? "Loading…" : everyone || home.length ? "No one matches these filters." : `No one is planned to work from home${isToday ? " today" : " on this day"}.`}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <Pager className="px-6 py-5" page={page} pageSize={PAGE_SIZE} total={rows.length} onPageChange={setPage} />
+      </SectionCard>
+    </div>
+  )
+}
+
+function HomeDonut({ onTime, late, total }: { onTime: number; late: number; total: number }) {
+  const radius = 50
+  const length = 2 * Math.PI * radius
+  const arc = (count: number) => (total ? (count / total) * length : 0)
+  return (
+    <div className="relative size-28 shrink-0">
+      <svg viewBox="0 0 112 112" className="size-full -rotate-90" aria-hidden="true">
+        <circle cx="56" cy="56" r={radius} fill="none" strokeWidth="12" className="stroke-subtle" />
+        <circle cx="56" cy="56" r={radius} fill="none" strokeWidth="12" className="stroke-warning-solid" strokeDasharray={`${arc(onTime + late)} ${length}`} />
+        <circle cx="56" cy="56" r={radius} fill="none" strokeWidth="12" className="stroke-brand" strokeDasharray={`${arc(onTime)} ${length}`} />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-[40px] leading-none font-light tracking-[-1.2px] text-ink">{onTime + late}</span>
+        <span className="mt-0.5 text-xs leading-4 tracking-[0.2px] text-ink-tertiary">of {total}</span>
+      </div>
     </div>
   )
 }
@@ -240,8 +392,8 @@ function WorkDayEditor({ employee, day, onSaved }: { employee: TrafficEmployee; 
       }
       setOpen(next)
     }}>
-      <DialogTrigger render={<Button variant="outline" size="sm" aria-label={`Edit work day for ${employee.name}`} />}>
-        Edit day
+      <DialogTrigger render={<Button variant="ghost" size="icon" aria-label={`Edit work day for ${employee.name}`} />}>
+        <MoreHorizontal />
       </DialogTrigger>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>

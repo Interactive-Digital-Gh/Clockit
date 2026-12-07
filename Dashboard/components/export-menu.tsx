@@ -1,6 +1,6 @@
 "use client"
 
-import { Download, ChevronDown, FileSpreadsheet, File, FileText } from "lucide-react"
+import { ArrowUpRight, FileSpreadsheet, File, FileText } from "lucide-react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -18,6 +18,9 @@ interface ExportMenuProps {
   records: AttendanceRecord[]
   dateRange?: { start: Date; end: Date }
   filenamePrefix?: string
+  /** "default" is the solid brand button, for a page whose main action is exporting. */
+  variant?: "outline" | "default"
+  size?: "default" | "lg"
 }
 
 type ExportFormat = "csv" | "excel" | "pdf"
@@ -28,8 +31,8 @@ const exportOptions = {
   csv: { label: "CSV", icon: FileText, color: "text-muted-foreground" },
 }
 
-export function ExportMenu({ records, employees, dateRange, filenamePrefix = "attendance_report" }: ExportMenuProps) {
-  const handleExport = (exportFormat: ExportFormat) => {
+export function ExportMenu({ records, employees, dateRange, filenamePrefix = "attendance_report", variant, size }: ExportMenuProps) {
+  const handleExport = async (exportFormat: ExportFormat) => {
     if (records.length === 0 && !employees?.length) {
       toast.error("No data to export", { description: "Adjust your filters to include some records." })
       return
@@ -41,7 +44,7 @@ export function ExportMenu({ records, employees, dateRange, filenamePrefix = "at
       : new Date().toISOString().split("T")[0]
 
     try {
-      exportAttendanceReport(records, {
+      await exportAttendanceReport(records, {
         format: exportFormat,
         filename: `${filenamePrefix}_${dateSuffix}.${ext}`,
         dateRange,
@@ -53,24 +56,27 @@ export function ExportMenu({ records, employees, dateRange, filenamePrefix = "at
     }
   }
 
-  return <ExportOptions formats={["excel", "pdf", "csv"]} onExport={handleExport} />
+  return <ExportOptions formats={["pdf", "excel", "csv"]} onExport={handleExport} variant={variant} size={size} />
 }
 
 export function ExportOptions<Format extends ExportFormat>({
   formats,
   onExport,
   disabled,
+  variant = "outline",
+  size = "default",
 }: {
   formats: Format[]
   onExport: (format: Format) => void
   disabled?: boolean
+  variant?: "outline" | "default"
+  size?: "default" | "lg"
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger disabled={disabled} render={<Button variant="outline" className="gap-2" />}>
-        <Download className="h-4 w-4" />
+      <DropdownMenuTrigger disabled={disabled} render={<Button variant={variant} size={size} />}>
+        <ArrowUpRight className="size-[18px]" />
         Export
-        <ChevronDown className="h-4 w-4 opacity-50" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
         {formats.map((format) => {

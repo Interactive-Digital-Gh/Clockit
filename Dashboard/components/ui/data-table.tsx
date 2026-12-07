@@ -55,7 +55,7 @@ function SortableHeader({
     <button
       onClick={onClick}
       className={cn(
-        "flex items-center hover:text-foreground transition-colors uppercase",
+        "flex items-center hover:text-foreground transition-colors",
         align === "right" && "ml-auto",
         align === "center" && "mx-auto"
       )}
@@ -123,13 +123,13 @@ export function DataTable<T>({
       <div className="overflow-x-auto flex-1">
         <table className="w-full">
           <thead className="border-b border-border">
-            <tr className="bg-muted/50">
+            <tr>
               {renderExpanded && <th className="w-10 px-2" aria-hidden />}
               {columns.map((column) => (
                 <th
                   key={column.key}
                   className={cn(
-                    "px-6 py-3 font-mono text-[10px] font-normal tracking-widest text-muted-foreground uppercase",
+                    "px-6 py-3 text-sm font-normal text-ink-tertiary",
                     getAlignClass(column.align),
                     column.headerClassName
                   )}

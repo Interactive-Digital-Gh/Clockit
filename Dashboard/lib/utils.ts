@@ -63,8 +63,8 @@ export function formatHours(hours: number | null | undefined, decimals = 1): str
 
 /** Attendance status vocabulary the mobile app actually writes — see Mobile_App/src/config/attendance.ts */
 export const ATTENDANCE_STATUS = {
-  present: { label: "On time", badgeClass: "bg-[#F3EDE4] text-[#5C5749] border-transparent" },
-  late: { label: "Late", badgeClass: "bg-[#FBE9EC] text-primary border-transparent" },
+  present: { label: "On time", badgeClass: "bg-success-bg text-success-text border-transparent" },
+  late: { label: "Late", badgeClass: "bg-warning-bg text-warning-text border-transparent" },
 } as const
 
 export type AttendanceStatusKey = keyof typeof ATTENDANCE_STATUS

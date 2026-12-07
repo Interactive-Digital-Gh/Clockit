@@ -1,10 +1,11 @@
 import * as XLSX from "xlsx"
-import jsPDF from "jspdf"
-import { autoTable } from "jspdf-autotable"
-import { format } from "date-fns"
+import { addDays, differenceInCalendarDays, format, isSameMonth, parseISO, subDays } from "date-fns"
 
-import type { Employee } from "./types"
-import { formatDate, formatTime, formatHours, ATTENDANCE_STATUS, type AttendanceStatusKey } from "./utils"
+import { api } from "./api"
+import { SHIFT_START_LABEL, activeRoster, bandCounts, bandOf, dateKey, isExpected, previousWorkday, rangeLabel, workdaysBetween } from "./attendance-insights"
+import { renderReportPdf, type ReportPdfAssets, type ReportPdfModel, type ReportPdfRow } from "./report-pdf"
+import type { AttendanceRecord, Employee } from "./types"
+import { formatTime, ATTENDANCE_STATUS, type AttendanceStatusKey } from "./utils"
 
 import { prepareReportRows, SCHEDULE_NOTE, type ReportRecord } from "./report-locations"
 
@@ -146,103 +147,138 @@ export function exportToExcel(records: ReportRecord[], options: Partial<ExportOp
 }
 
 // ---------------------------------------------------------------------------
-// PDF export
+// PDF export — the designed report, drawn by lib/report-pdf.ts
 // ---------------------------------------------------------------------------
 
-type DocWithAutoTable = jsPDF & { lastAutoTable?: { finalY: number } }
+const ordinal = (day: number) => `${day}${day % 100 >= 11 && day % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][day % 10] ?? "th"}`
 
-export function exportToPDF(records: ReportRecord[], options: Partial<ExportOptions> = {}): void {
-  records = records.every((r) => r.planned) ? records : prepareReportRows(records, options.employees, options.dateRange)
-  const filename = options.filename ?? defaultFilename("pdf")
-  const pdf = new jsPDF("landscape", "mm", "a4") as DocWithAutoTable
-  const pageWidth = pdf.internal.pageSize.getWidth()
-  const pageHeight = pdf.internal.pageSize.getHeight()
+/** "19th", "17th and 18th" or "16th to 20th"; month names when the report spans months. */
+function describeDates(dates: Date[], everyWorkday: boolean, oneMonth: boolean): string {
+  const label = (d: Date) => (oneMonth ? ordinal(d.getDate()) : format(d, "d MMM"))
+  if (dates.length > 2 && everyWorkday) return `${label(dates[0])} to ${label(dates[dates.length - 1])}`
+  const shown = dates.slice(0, 8).map(label)
+  if (dates.length > 8) return `${shown.join(", ")} and ${dates.length - 8} more`
+  return shown.length < 2 ? shown.join("") : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`
+}
 
-  let yPos = 18
+async function buildReportModel(records: AttendanceRecord[], options: Partial<ExportOptions>): Promise<ReportPdfModel> {
+  const dates = records.map((r) => r.date).sort()
+  const start = options.dateRange?.start ?? (dates.length ? parseISO(dates[0]) : new Date())
+  const end = options.dateRange?.end ?? (dates.length ? parseISO(dates[dates.length - 1]) : start)
+  const startKey = dateKey(start)
+  const endKey = dateKey(end)
+  const todayKey = dateKey(new Date())
+  const inRange = records.filter((r) => r.date >= startKey && r.date <= endKey)
+  const workdays = workdaysBetween(parseISO(startKey), parseISO(endKey))
+  const span = differenceInCalendarDays(parseISO(endKey), parseISO(startKey)) + 1
+  const oneMonth = isSameMonth(start, end)
 
-  pdf.setFontSize(16)
-  pdf.setFont("helvetica", "bold")
-  pdf.text("ATTENDANCE REPORT", pageWidth / 2, yPos, { align: "center" })
-  yPos += 8
-
-  if (options.dateRange) {
-    pdf.setFontSize(10)
-    pdf.setFont("helvetica", "normal")
-    const dateStr = `${format(options.dateRange.start, "MMM d, yyyy")} – ${format(options.dateRange.end, "MMM d, yyyy")}`
-    pdf.text(dateStr, pageWidth / 2, yPos, { align: "center" })
-    yPos += 10
-  } else {
-    yPos += 6
+  // Without a roster there is nobody to call absent: the report covers the people who clocked in.
+  const roster: Employee[] = options.employees
+    ? activeRoster(options.employees)
+    : [...new Map(inRange.filter((r) => r.employee).map((r) => [r.employee_id, { ...r.employee, id: r.employee_id } as Employee])).values()]
+  const mine = new Map<string, Map<string, AttendanceRecord>>()
+  for (const record of inRange) {
+    if (!mine.has(record.employee_id)) mine.set(record.employee_id, new Map())
+    mine.get(record.employee_id)!.set(record.date, record)
   }
 
-  const present = records.filter((r) => !r.missing && r.status !== "late").length
-  const late = records.filter((r) => r.status === "late").length
-  const totalHours = records.reduce((sum, r) => sum + (r.total_hours ?? 0), 0)
+  const rows: ReportPdfRow[] = roster.map((employee) => {
+    const days = mine.get(employee.id)
+    const bands: ReportPdfRow["bands"] = [0, 0, 0, 0]
+    for (const record of days?.values() ?? []) bands[bandOf(record)] += 1
+    // Today only becomes an absence once the day is over.
+    const expected = options.employees ? workdays.filter((d) => dateKey(d) < todayKey && isExpected(employee, dateKey(d))) : []
+    const missed = expected.filter((d) => !days?.has(dateKey(d)))
+    return {
+      name: employee.name,
+      agency: employee.agency?.name ?? "",
+      bands,
+      present: days?.size ?? 0,
+      absent: missed.length,
+      absentDates: describeDates(missed, missed.length === workdays.length, oneMonth),
+    }
+  }).sort((a, b) => a.agency.localeCompare(b.agency) || a.name.localeCompare(b.name))
 
-  pdf.setFontSize(11)
-  pdf.setFont("helvetica", "bold")
-  pdf.text("Summary", 14, yPos)
-  yPos += 6
+  const weekly = span >= 5 && span <= 7 && workdays.length === 5
+  const noun = span === 1 ? "day" : weekly ? "week" : "period"
+  const previousStart = span === 1 ? previousWorkday(start) : subDays(start, weekly ? 7 : span)
+  const previousEnd = span === 1 ? previousStart : addDays(previousStart, span - 1)
+  const periodLabel = (from: Date, to: Date, short = false) =>
+    dateKey(from) === dateKey(to) ? format(from, short ? "d MMM" : "d MMMM") : rangeLabel(from, to, short)
 
-  autoTable(pdf, {
-    startY: yPos,
-    head: [["Total records", "On time", "Late", "Total hours"]],
-    body: [[String(records.filter((r) => !r.missing).length), String(present), String(late), formatHours(totalHours)]],
-    theme: "grid",
-    headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 9 },
-    styles: { fontSize: 9, cellPadding: 3, halign: "center" },
-    margin: { left: 14, right: 14 },
-  })
+  let previous: ReportPdfModel["previous"] = null
+  try {
+    const ids = new Set(roster.map((employee) => employee.id))
+    const earlier = await api.attendance({ date_from: dateKey(previousStart), date_to: dateKey(previousEnd) })
+    previous = {
+      label: periodLabel(previousStart, previousEnd),
+      short: periodLabel(previousStart, previousEnd, true),
+      counts: bandCounts(earlier.filter((r) => ids.has(r.employee_id))),
+    }
+  } catch {
+    // The comparison is optional; the report still stands without it.
+  }
 
-  yPos = (pdf.lastAutoTable?.finalY ?? yPos) + 10
+  const agencies = new Set(rows.map((row) => row.agency).filter(Boolean))
+  return {
+    title: span === 1 ? "Daily attendance report" : weekly ? "Weekly attendance report" : "Attendance report",
+    period: `${periodLabel(start, end)} ${format(end, "yyyy")}`,
+    scope: agencies.size === 1 ? [...agencies][0] : "All agencies",
+    noun,
+    workingDays: Math.max(1, workdays.length),
+    shiftStart: SHIFT_START_LABEL,
+    current: { label: periodLabel(start, end), short: periodLabel(start, end, true), counts: bandCounts(inRange) },
+    previous,
+    rows,
+  }
+}
 
-  pdf.setFontSize(11)
-  pdf.setFont("helvetica", "bold")
-  pdf.text("Attendance Records", 14, yPos)
-  yPos += 6
+function toBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  let binary = ""
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
+}
 
-  pdf.setFontSize(8)
-  pdf.setFont("helvetica", "normal")
-  const noteLines = pdf.splitTextToSize(SCHEDULE_NOTE, pageWidth - 28)
-  pdf.text(noteLines, 14, yPos)
-  yPos += noteLines.length * 4 + 3
+/** The soft blue glow behind the page header, as a transparent PNG. */
+function headerWash(): string | undefined {
+  const canvas = document.createElement("canvas")
+  canvas.width = 794
+  canvas.height = 190
+  const context = canvas.getContext("2d")
+  if (!context) return undefined
+  context.scale(1, 0.5)
+  const glow = context.createRadialGradient(550, -140, 0, 550, -140, 470)
+  glow.addColorStop(0, "rgba(178, 195, 226, 0.6)")
+  glow.addColorStop(1, "rgba(178, 195, 226, 0)")
+  context.fillStyle = glow
+  context.fillRect(0, -200, 794, 600)
+  return canvas.toDataURL("image/png")
+}
 
-  const tableData = records.map((r) => [
-    formatDate(r.date),
-    r.employee?.name ?? "—",
-    r.employee?.agency?.name ?? "—",
-    formatTime(r.clock_in_time),
-    formatTime(r.clock_out_time),
-    formatHours(r.total_hours),
-    statusLabel(r.status), r.planned ?? "Not set", r.actual ?? "Unknown", r.schedule_check ?? "",
+/** Fonts and logo for the PDF. Anything that fails to load is left out and the report falls back to plain type. */
+async function loadReportAssets(): Promise<ReportPdfAssets> {
+  const binary = (url: URL | string) => fetch(url).then((res) => (res.ok ? res.arrayBuffer() : Promise.reject())).then(toBase64).catch(() => undefined)
+  const [bodyFont, headingFont, logo] = await Promise.all([
+    binary(new URL("../app/fonts/Onest-Variable.ttf", import.meta.url)),
+    binary(new URL("../app/fonts/SchibstedGrotesk-Variable.ttf", import.meta.url)),
+    binary("/clockit-mark.png"),
   ])
+  return { bodyFont, headingFont, logo: logo && `data:image/png;base64,${logo}`, wash: headerWash() }
+}
 
-  autoTable(pdf, {
-    startY: yPos,
-    head: [["Date", "Employee", "Agency", "Clock in", "Clock out", "Hours", "Status", "Planned location", "Recorded location", "Schedule check"]],
-    body: tableData,
-    theme: "grid",
-    headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontSize: 8 },
-    styles: { fontSize: 8, cellPadding: 2.5 },
-    margin: { left: 14, right: 14 },
-    didDrawPage: () => {
-      const pageCount = pdf.getNumberOfPages()
-      const currentPage = pdf.getCurrentPageInfo().pageNumber
-      pdf.setFontSize(8)
-      pdf.setFont("helvetica", "normal")
-      pdf.text(`Page ${currentPage} of ${pageCount}`, pageWidth / 2, pageHeight - 10, { align: "center" })
-    },
-  })
-
-  pdf.save(filename)
+export async function exportToPDF(records: AttendanceRecord[], options: Partial<ExportOptions> = {}): Promise<void> {
+  const [model, assets] = await Promise.all([buildReportModel(records, options), loadReportAssets()])
+  renderReportPdf(model, assets).save(options.filename ?? defaultFilename("pdf"))
 }
 
 // ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
 
-export function exportAttendanceReport(records: ReportRecord[], options: ExportOptions): void {
-  records = prepareReportRows(records, options.employees, options.dateRange)
+export async function exportAttendanceReport(source: AttendanceRecord[], options: ExportOptions): Promise<void> {
+  const records = prepareReportRows(source, options.employees, options.dateRange)
   if (!records || records.length === 0) {
     throw new Error("No records to export")
   }
@@ -255,7 +291,7 @@ export function exportAttendanceReport(records: ReportRecord[], options: ExportO
       exportToExcel(records, options)
       break
     case "pdf":
-      exportToPDF(records, options)
+      await exportToPDF(source, options)
       break
     default:
       throw new Error(`Unsupported export format: ${options.format}`)
