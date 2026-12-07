@@ -1,4 +1,5 @@
-import Image from "next/image"
+import { ClockitLogo } from "@/components/app-sidebar"
+import { LoginBrandPanel } from "@/components/login-brand-panel"
 import { LoginForm } from "@/components/login-form"
 
 // Only ever a same-origin relative path (e.g. "/scan?t=..."), never a full
@@ -18,25 +19,18 @@ export default async function LoginPage({
   searchParams: Promise<{ next?: string }>
 }) {
   const { next } = await searchParams
+  const redirectTo = sanitizeNext(next)
+  // Phones get the single column; from lg up the blue panel sits beside the form.
   return (
-    <div className="bg-grid-paper relative flex min-h-svh flex-col items-center justify-center overflow-x-hidden overflow-y-auto px-6 py-6 sm:py-10">
-      <div className="relative z-10 flex w-full max-w-sm flex-col items-center gap-8">
-        <div className="flex items-center gap-2.5">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10">
-            <Image src="/logo.png" alt="Clockit logo" width={22} height={22} className="size-5.5" />
-          </div>
-          <span className="text-lg font-bold tracking-tight text-foreground">
-            Clock<span className="text-primary">it</span>
-          </span>
-        </div>
-
-        <div className="w-full rounded-2xl border border-border bg-card p-6 shadow-[0_14px_34px_rgba(20,18,16,.08)] sm:p-7">
-          <LoginForm redirectTo={sanitizeNext(next)} />
-        </div>
-
-        <span className="font-mono text-[10px] tracking-widest text-muted-foreground uppercase">
-          Ninani Group
-        </span>
+    <div className="bg-phone-wash plain-from-lg flex min-h-dvh overflow-x-hidden lg:p-6">
+      <LoginBrandPanel className="hidden w-[45%] max-w-[780px] shrink-0 lg:block" />
+      <div className="mx-auto flex w-full max-w-[393px] flex-col px-5 pt-4 pb-5 sm:pt-12 lg:max-w-[560px] lg:justify-center lg:py-10">
+        <ClockitLogo className="lg:hidden" />
+        <LoginForm
+          redirectTo={redirectTo}
+          heading={redirectTo?.startsWith("/scan") ? "Sign in to clock in" : "Sign in to Clockit"}
+          className="mt-[54px] flex-1 lg:mt-0 lg:flex-none"
+        />
       </div>
     </div>
   )

@@ -1,285 +1,250 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { CalendarCheck, Clock, Loader2, MapPin, QrCode, TrendingUp } from "lucide-react"
-import { startOfMonth, format } from "date-fns"
-
-import { PageHeader } from "@/components/ui/page-header"
-import { MetricsGrid } from "@/components/ui/metric-card"
-import { DataTable, type ColumnDef } from "@/components/ui/data-table"
-import { StatusBadge } from "@/components/ui/status-badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import { useMemo, useState } from "react"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { QrScanner } from "@/components/qr-scanner"
-import { LocationBadge, SessionDetails } from "@/components/session-details"
-import { api, ApiError } from "@/lib/api"
-import { formatDate, formatTime, formatHours } from "@/lib/utils"
-import { getLocation } from "@/lib/geolocation"
+  addDays,
+  addMonths,
+  endOfMonth,
+  format,
+  getDay,
+  isSameMonth,
+  parseISO,
+  startOfMonth,
+  startOfWeek,
+  subMonths,
+} from "date-fns"
+import { Calendar, Check, Clock, Loader2, LogIn, LogOut, Timer, type LucideIcon } from "lucide-react"
+
+import { ReportIssueDialog } from "@/components/report-issue-dialog"
+import { placeOf } from "@/components/staff-today-view"
+import { PageHeader } from "@/components/ui/page-header"
+import { FilterChip, PeriodStepper, SectionCard, SectionHeader, TonePill } from "@/components/ui/section-card"
+import { average, clockOf, dateKey, formatClock, hoursOf, minutesOfDay } from "@/lib/attendance-insights"
+import { cn } from "@/lib/utils"
+import { useMyAttendance } from "@/hooks/use-my-attendance"
 import { useProfile } from "@/hooks/use-profile"
 import type { AttendanceRecord } from "@/lib/types"
-import { toast } from "sonner"
+
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+const headerButton =
+  "flex h-11 cursor-pointer items-center gap-2 rounded-full border border-line bg-white px-[18px] text-[13px] leading-[18px] font-semibold tracking-[0.1px] text-ink shadow-control transition-colors outline-none hover:border-line-strong focus-visible:ring-3 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-70 [&>svg]:size-[18px]"
+
+/** "8h 49m" from a number of hours. */
+function span(hours: number): string {
+  const minutes = Math.max(0, Math.round(hours * 60))
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`
+}
+
+function inMonth(records: AttendanceRecord[], month: Date): AttendanceRecord[] {
+  const from = dateKey(startOfMonth(month))
+  const to = dateKey(endOfMonth(month))
+  return records.filter((record) => record.date >= from && record.date <= to)
+}
+
+function arrivalOf(records: AttendanceRecord[]): number | null {
+  return average(records.map((record) => minutesOfDay(record.clock_in_time)))
+}
+
+function Stat({ icon, title, value, note }: { icon: LucideIcon; title: string; value: string; note: string }) {
+  return (
+    <SectionCard className="p-6">
+      <SectionHeader icon={icon} title={title} />
+      <p className="mt-6 text-[44px] leading-none font-light tracking-[-1.3px] whitespace-nowrap text-ink">{value}</p>
+      <p className="mt-3.5 text-[13px] leading-[18px] tracking-[0.1px] text-ink-secondary">{note}</p>
+    </SectionCard>
+  )
+}
 
 export default function MyAttendancePage() {
   const { profile } = useProfile()
-  const [records, setRecords] = useState<AttendanceRecord[]>([])
-  const [today, setToday] = useState<AttendanceRecord | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [working, setWorking] = useState(false)
-  const [scanOpen, setScanOpen] = useState(false)
-  const [scanMismatch, setScanMismatch] = useState(false)
-  const expectedQrRef = useRef<string | null>(null)
-  const scanHandledRef = useRef(false)
+  const { records, today, isLoading, working, now, clockIn, clockOut, schedule } = useMyAttendance(365)
+  // Null until someone steps away from the current month.
+  const [picked, setPicked] = useState<Date | null>(null)
+  const [lateOnly, setLateOnly] = useState(false)
 
-  const refresh = useCallback(() => {
-    return Promise.all([api.myToday(), api.myAttendance(90)]).then(([todayRecord, history]) => {
-      setToday(todayRecord)
-      setRecords(history)
-    })
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    Promise.all([api.myToday(), api.myAttendance(90)])
-      .then(([todayRecord, history]) => {
-        if (cancelled) return
-        setToday(todayRecord)
-        setRecords(history)
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false)
-      })
-    return () => {
-      cancelled = true
+  const month = picked ?? now
+  const view = useMemo(() => {
+    if (!month || !now) return null
+    // Today's record is the fresher copy of that day, so it replaces the one in the history.
+    const all = today ? [today, ...records.filter((record) => record.date !== today.date)] : records
+    const days = inMonth(all, month)
+    const arrival = arrivalOf(days)
+    const before = arrivalOf(inMonth(all, subMonths(month, 1)))
+    const shift = arrival != null && before != null ? Math.round(arrival - before) : null
+    const earlier = format(subMonths(month, 1), "MMMM")
+    const first = startOfWeek(startOfMonth(month), { weekStartsOn: 1 })
+    const weeks = Math.ceil((((getDay(startOfMonth(month)) + 6) % 7) + endOfMonth(month).getDate()) / 7)
+    return {
+      days: [...days].sort((a, b) => b.date.localeCompare(a.date)),
+      byDate: new Map(days.map((record) => [record.date, record])),
+      cells: Array.from({ length: weeks * 7 }, (_, index) => addDays(first, index)),
+      isCurrent: isSameMonth(month, now),
+      isPrevious: isSameMonth(month, subMonths(now, 1)),
+      onTime: days.filter((record) => record.status !== "late").length,
+      arrival: arrival == null ? "—" : formatClock(Math.round(arrival)),
+      arrivalNote: shift == null ? "No clock-ins to compare with"
+        : shift === 0 ? `Same as ${earlier}`
+          : `${Math.abs(shift)} min ${shift > 0 ? "later" : "earlier"} than ${earlier}`,
+      hours: days.reduce((sum, record) => sum + hoursOf(record, now), 0),
     }
-  }, [])
+  }, [month, now, records, today])
 
-  const isClockedIn = !!today && !today.clock_out_time
-
-  // Resets (scanHandledRef, scanMismatch, expectedQrRef) happen at the click
-  // site that opens the dialog, not here — this effect only does the async
-  // fetch itself.
-  useEffect(() => {
-    if (!scanOpen) return
-    api
-      .qrCurrent()
-      .then((qr) => {
-        expectedQrRef.current = qr.token
-      })
-      .catch(() => {
-        // Leave expectedQrRef null — a scan just won't match until this loads;
-        // the manual button below is always available regardless.
-      })
-  }, [scanOpen])
-
-  const handleClockIn = useCallback(async () => {
-    setWorking(true)
-    try {
-      const location = await getLocation()
-      await api.myClockIn(location)
-      await refresh()
-      toast.success("Clocked in")
-    } catch (error: unknown) {
-      toast.error(error instanceof ApiError ? error.message : "Could not clock in — try again.")
-    } finally {
-      setWorking(false)
-    }
-  }, [refresh])
-
-  const openScanner = () => {
-    scanHandledRef.current = false
-    setScanMismatch(false)
-    expectedQrRef.current = null
-    setScanOpen(true)
-  }
-
-  const handleScan = useCallback(
-    (value: string) => {
-      if (scanHandledRef.current) return
-      if (expectedQrRef.current && value === expectedQrRef.current) {
-        scanHandledRef.current = true
-        setScanOpen(false)
-        handleClockIn()
-      } else if (expectedQrRef.current) {
-        // Only flash "not the code" once we actually know the real token —
-        // avoids a false mismatch while it's still loading.
-        setScanMismatch(true)
-        setTimeout(() => setScanMismatch(false), 2500)
-      }
-    },
-    [handleClockIn],
-  )
-
-  const handleClockOut = async () => {
-    setWorking(true)
-    try {
-      await api.myClockOut()
-      await refresh()
-      toast.success("Clocked out")
-    } catch (error: unknown) {
-      if (error instanceof ApiError && error.status === 409) {
-        toast.info("Already clocked out — refreshing.")
-        await refresh()
-      } else {
-        toast.error(error instanceof ApiError ? error.message : "Could not clock out — try again.")
-      }
-    } finally {
-      setWorking(false)
-    }
-  }
-
-  const metrics = useMemo(() => {
-    const monthStart = format(startOfMonth(new Date()), "yyyy-MM-dd")
-    const thisMonth = records.filter((r) => r.date >= monthStart)
-    const hours = thisMonth.reduce((sum, r) => sum + (r.total_hours ?? 0), 0)
-    const late = thisMonth.filter((r) => r.status === "late").length
-    const onTime = records.length
-      ? Math.round((records.filter((r) => r.status !== "late").length / records.length) * 100)
-      : 0
-    const onSite = records.length
-      ? Math.round((records.filter((r) => r.location_verified).length / records.length) * 100)
-      : 0
-    return [
-      { title: "Hours this month", value: formatHours(hours), subtitle: `${thisMonth.length} days present`, icon: Clock },
-      { title: "Late this month", value: late, subtitle: "After the shift cutoff", icon: CalendarCheck },
-      { title: "On-time rate", value: `${onTime}%`, subtitle: "All records on file", icon: TrendingUp },
-      { title: "On-site rate", value: `${onSite}%`, subtitle: "Verified office clock-ins", icon: MapPin },
-    ]
-  }, [records])
-
-  const columns: ColumnDef<AttendanceRecord>[] = [
-    { key: "date", header: "Date", render: (row) => formatDate(row.date) },
-    { key: "clock_in", header: "Clock in", render: (row) => formatTime(row.clock_in_time) },
-    { key: "clock_out", header: "Clock out", render: (row) => formatTime(row.clock_out_time) },
-    {
-      key: "location",
-      header: "Location",
-      render: (row) => (
-        <LocationBadge locationVerified={row.location_verified} verificationSource={row.verification_source} />
-      ),
-    },
-    { key: "hours", header: "Hours", align: "right", render: (row) => formatHours(row.total_hours) },
-    { key: "status", header: "Status", align: "right", render: (row) => <StatusBadge status={row.status} variant="pill" /> },
-  ]
+  const period = !view ? " " : view.isCurrent ? "This month" : format(month!, "MMMM yyyy")
+  const todayKey = now ? dateKey(now) : ""
+  const rows = view ? view.days.filter((record) => !lateOnly || record.status === "late") : []
+  const isIn = !!today && !today.clock_out_time
+  const firstName = profile?.full_name?.trim().split(/\s+/)[0]
 
   return (
-    <div className="space-y-6">
+    <>
       <PageHeader
         title="My attendance"
-        description={
-          profile?.full_name
-            ? `Your clock-ins and hours, ${profile.full_name.split(" ")[0]}.`
-            : "Your clock-ins and hours."
-        }
-      />
-
-      <Card className="surface-ink relative overflow-hidden border-none py-6 text-white">
-        <div className="bg-grid-ink pointer-events-none absolute inset-0" />
-        <CardContent className="relative flex flex-col items-center gap-5 text-center sm:items-stretch sm:text-left">
-          <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2 font-mono text-[10px] tracking-widest text-[#B2C3E2] uppercase">
-              {isClockedIn && (
-                <span className="relative flex size-1.5">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-[#B2C3E2] opacity-75" />
-                  <span className="relative inline-flex size-1.5 rounded-full bg-[#B2C3E2]" />
-                </span>
-              )}
-              {isClockedIn ? "On the clock" : "Not clocked in"}
-            </div>
-          </div>
-
-          <div className="text-sm text-white/60">
-            {isLoading ? (
-              "Loading today's status…"
-            ) : today ? (
-              <span className="font-mono text-base text-white">
-                {formatTime(today.clock_in_time)}
-                {today.clock_out_time && <> – {formatTime(today.clock_out_time)}</>}
-                {today.total_hours != null && (
-                  <span className="ml-2 text-sm text-white/50">· {formatHours(today.total_hours)} today</span>
-                )}
-              </span>
-            ) : (
-              "You haven't clocked in yet today."
-            )}
-          </div>
-
-          {isClockedIn ? (
-            <Button
-              size="lg"
-              className="h-11 w-full border border-white/20 bg-white/10 text-white shadow-none hover:bg-white/15 sm:w-auto sm:self-start"
-              disabled={isLoading || working}
-              onClick={handleClockOut}
-            >
-              {working ? <Loader2 className="h-4 w-4 animate-spin" /> : "Clock Out"}
-            </Button>
-          ) : (
-            <div className="flex flex-col items-center gap-3 sm:items-start">
-              <Button size="lg" className="h-11 w-full sm:w-auto" disabled={isLoading || working} onClick={openScanner}>
-                {working ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <QrCode className="mr-2 h-4 w-4" />
-                    Scan QR to clock in
-                  </>
-                )}
-              </Button>
-              <button
-                type="button"
-                className="text-xs text-white/50 underline-offset-4 hover:text-white/70 hover:underline disabled:opacity-50"
-                disabled={isLoading || working}
-                onClick={handleClockIn}
-              >
-                Clock in without scanning
-              </button>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <MetricsGrid metrics={metrics} isLoading={isLoading} />
-
-      <DataTable
-        data={records}
-        columns={columns}
-        emptyMessage="No attendance on record yet. Clock in above and it will show up here."
-        expandable={(row) => (row.sessions?.length ?? 0) > 1}
-        renderExpanded={(row) => <SessionDetails sessions={row.sessions ?? []} />}
-      />
-
-      <Dialog open={scanOpen} onOpenChange={setScanOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Scan to clock in</DialogTitle>
-            <DialogDescription>
-              Point your camera at the attendance QR code at your entrance.
-            </DialogDescription>
-          </DialogHeader>
-          <QrScanner active={scanOpen} onScan={handleScan} />
-          {scanMismatch && (
-            <p className="text-center text-sm text-destructive">
-              That&apos;s not the attendance code — try again.
-            </p>
-          )}
+        description={`Your own clock-ins${firstName ? `, ${firstName}` : ""}. Everyone in Clockit sees this page.`}
+      >
+        {/* Staff clock in and out from Today; everyone else keeps the button here. */}
+        {profile && profile.role !== "employee" && (
           <button
             type="button"
-            className="text-center text-xs text-muted-foreground underline-offset-4 hover:underline"
-            onClick={() => {
-              setScanOpen(false)
-              handleClockIn()
-            }}
+            className={headerButton}
+            disabled={isLoading || working}
+            onClick={() => (isIn ? clockOut() : clockIn())}
           >
-            Camera not working? Clock in without scanning
+            {working ? <Loader2 aria-hidden="true" className="animate-spin" /> : isIn ? <LogOut aria-hidden="true" /> : <LogIn aria-hidden="true" />}
+            {isIn ? "Clock out" : today ? "Clock in again" : "Clock in"}
           </button>
-        </DialogContent>
-      </Dialog>
-    </div>
+        )}
+        {profile && (
+          <ReportIssueDialog
+            source="Dashboard"
+            trigger={
+              <button type="button" className={headerButton}>
+                <Clock aria-hidden="true" />
+                Request a time fix
+              </button>
+            }
+          />
+        )}
+      </PageHeader>
+
+      <div className="grid gap-4 md:grid-cols-3">
+        <Stat icon={Check} title="On time" value={view && !isLoading ? `${view.onTime} of ${view.days.length}` : "—"} note={period} />
+        <Stat icon={Clock} title="Average arrival" value={view && !isLoading ? view.arrival : "—"} note={view && !isLoading ? view.arrivalNote : " "} />
+        <Stat icon={Timer} title="Hours worked" value={view && !isLoading ? `${Math.round(view.hours)}h` : "—"} note={period} />
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,668fr)_minmax(0,688fr)]">
+        <SectionCard className="flex flex-col p-6">
+          <SectionHeader icon={Calendar} title={month ? format(month, "MMMM yyyy") : " "}>
+            <PeriodStepper
+              label={month ? format(month, "MMMM") : ""}
+              onPrevious={() => month && setPicked(subMonths(month, 1))}
+              onNext={() => month && setPicked(addMonths(month, 1))}
+              nextDisabled={!view || view.isCurrent}
+              className="w-[196px]"
+            />
+          </SectionHeader>
+          <div className="mt-6 grid grid-cols-7 gap-1.5 text-center text-[13px] leading-[18px] tracking-[0.1px] text-ink-secondary" aria-hidden="true">
+            {WEEKDAYS.map((day) => <span key={day}>{day}</span>)}
+          </div>
+          <ol className="mt-2.5 grid grid-cols-7 gap-1.5">
+            {view?.cells.map((day) => {
+              const key = dateKey(day)
+              if (!isSameMonth(day, month!)) return <li key={key} aria-hidden="true" />
+              const record = view.byDate.get(key)
+              const isToday = key === todayKey
+              const weekend = getDay(day) === 0 || getDay(day) === 6
+              return (
+                <li
+                  key={key}
+                  aria-current={isToday ? "date" : undefined}
+                  className={cn(
+                    "flex h-[88px] flex-col justify-between rounded-xl border p-1.5 sm:p-2",
+                    isToday ? "border-[1.5px] border-brand bg-white" : weekend ? "border-line bg-canvas" : "border-line bg-white"
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-1 px-0.5 text-sm leading-5 text-ink">
+                    <span className={cn(isToday ? "font-semibold" : "font-medium", weekend && !isToday && "text-ink-secondary")}>
+                      <span className="sr-only">{format(day, "EEEE")} </span>
+                      {format(day, "d")}
+                    </span>
+                    {isToday && <span className="text-xs leading-4 font-medium text-brand max-sm:sr-only">Today</span>}
+                  </span>
+                  {record && (
+                    <TonePill
+                      tone={record.status === "late" ? "warning" : "success"}
+                      className="justify-center px-0 py-[5px] max-sm:text-[10px] max-sm:tracking-normal"
+                    >
+                      <span className="sr-only">{record.status === "late" ? "Late, in at " : "On time, in at "}</span>
+                      {clockOf(record.clock_in_time)}
+                    </TonePill>
+                  )}
+                </li>
+              )
+            })}
+          </ol>
+          <div className="mt-auto flex gap-2 pt-6" aria-hidden="true">
+            <TonePill tone="success" className="px-2.5 py-1.5">On time</TonePill>
+            <TonePill tone="warning" className="px-2.5 py-1.5">Late</TonePill>
+          </div>
+        </SectionCard>
+
+        <SectionCard className="pt-6">
+          <div className="px-6">
+            <SectionHeader icon={Clock} title="Day by day" />
+            <div className="mt-4 flex flex-wrap gap-2">
+              <FilterChip active={!!view?.isCurrent} onClick={() => setPicked(null)}>This month</FilterChip>
+              <FilterChip active={!!view?.isPrevious} onClick={() => now && setPicked(subMonths(now, 1))}>Last month</FilterChip>
+              <FilterChip active={lateOnly} onClick={() => setLateOnly((on) => !on)}>Late only</FilterChip>
+            </div>
+          </div>
+          <div className="mt-[18px] overflow-x-auto border-t border-line">
+            <table className="w-full min-w-[560px] text-left text-sm leading-5 text-ink">
+              <thead>
+                <tr className="border-b border-line text-ink-secondary [&>th]:py-3 [&>th]:font-normal">
+                  <th scope="col" className="pl-6">Day</th>
+                  <th scope="col" className="w-[15%]">In</th>
+                  <th scope="col" className="w-[15%]">Out</th>
+                  <th scope="col" className="w-[17%]">Hours</th>
+                  <th scope="col" className="w-[19%] pr-6">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((record) => {
+                  const place = placeOf(record, schedule)
+                  const agency = record.employee?.agency?.name
+                  const where = place === "Home" ? "Worked from home" : place === "Office" ? (agency ? `At ${agency}` : "At the office") : "Off-site"
+                  return (
+                    <tr key={record.id} className="border-b border-line last:border-b-0 [&>td]:py-[13px]">
+                      <td className="pl-6">
+                        <p className="text-base leading-6 font-medium">{format(parseISO(record.date), "EEE d MMM")}</p>
+                        <p className="text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
+                          {where}{record.date === todayKey && " · today"}
+                        </p>
+                      </td>
+                      <td>{clockOf(record.clock_in_time)}</td>
+                      <td>{clockOf(record.clock_out_time)}</td>
+                      <td>{record.clock_out_time ? span(hoursOf(record)) : "—"}</td>
+                      <td className="pr-6">
+                        <TonePill tone={record.status === "late" ? "warning" : "success"} className="px-2.5 py-1.5">
+                          {record.status === "late" ? "Late" : "On time"}
+                        </TonePill>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+            {rows.length === 0 && (
+              <p className="px-6 py-10 text-center text-sm text-ink-tertiary">
+                {isLoading || !view ? "Loading your attendance…"
+                  : lateOnly && view.days.length ? "No late days in this month."
+                    : view.isCurrent ? "No clock-ins this month yet." : "No clock-ins in this month."}
+              </p>
+            )}
+          </div>
+        </SectionCard>
+      </div>
+    </>
   )
 }

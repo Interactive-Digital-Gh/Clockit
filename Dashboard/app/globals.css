@@ -213,6 +213,14 @@
 .bg-grid-ink {
   background-image: none;
 }
+/* Phone web view: the blue wash behind the top of the page (Figma "Wash"). */
+.bg-phone-wash {
+  background: url("/phone-wash.svg") top center / max(100%, 393px) 852px no-repeat, var(--hr-bg-canvas);
+}
+/* The desktop sign-in page drops the wash for a plain surface. */
+@media (min-width: 1024px) {
+  .bg-phone-wash.plain-from-lg { background: var(--hr-bg-surface); }
+}
 .btn-action {
   background: var(--grad-action);
   box-shadow: 0 10px 22px -8px rgba(27, 61, 119, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
