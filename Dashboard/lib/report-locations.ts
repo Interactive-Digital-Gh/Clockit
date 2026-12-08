@@ -1,14 +1,19 @@
 import type { AttendanceRecord, Employee, WorkSchedule } from "./types"
 
-export const SCHEDULE_NOTE = "Planned locations use current schedules; historical schedules are not stored. Remote / unverified is not proof of remote work."
+export const SCHEDULE_NOTE = "Dated assignments take priority over recurring schedules. Remote / unverified means the clock-in had no office verification."
 export type ReportRecord = AttendanceRecord & { planned?: string; actual?: string; schedule_check?: string; missing?: boolean }
 export function plannedMode(schedule: WorkSchedule | null | undefined, date: string) {
-  if (!schedule || date < schedule.starts_on) return undefined
+  if (!schedule) return undefined
+  const pattern = date >= schedule.starts_on ? schedule : schedule.previous?.findLast((p) => p.starts_on <= date)
+  if (!pattern) return undefined
   const day = new Date(`${date}T12:00:00Z`)
   const weekday = (day.getUTCDay() + 6) % 7
-  const week = schedule.pattern === "monthly" ? Math.floor((day.getUTCDate() - 1) / 7)
-    : Math.floor((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${schedule.starts_on}T00:00:00Z`)) / 604800000) % schedule.weeks.length
-  return schedule.weeks[week]?.[weekday]
+  const week = pattern.pattern === "monthly" ? Math.floor((day.getUTCDate() - 1) / 7)
+    : Math.floor((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${pattern.starts_on}T00:00:00Z`)) / 604800000) % pattern.weeks.length
+  return pattern.weeks[week]?.[weekday]
+}
+export function effectiveMode(plan: Pick<Employee, "work_schedule" | "assignments"> | null | undefined, date: string) {
+  return plan?.assignments?.[date] ?? plannedMode(plan?.work_schedule, date)
 }
 export function prepareReportRows(records: AttendanceRecord[], employees?: Employee[], range?: { start: Date; end: Date }): ReportRecord[] {
   const roster = new Map(employees?.map((employee) => [employee.id, employee]))
@@ -27,13 +32,13 @@ export function prepareReportRows(records: AttendanceRecord[], employees?: Emplo
   const now = new Date()
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
   return rows.map((row) => {
-    const mode = plannedMode(roster.get(row.employee_id)?.work_schedule ?? row.employee?.work_schedule, row.date)
+    const mode = effectiveMode(roster.get(row.employee_id) ?? row.employee, row.date)
     const sessions = row.sessions?.length ? row.sessions : [row]
     const onSite = sessions.some((s) => s.location_verified === true)
     const unverified = sessions.some((s) => s.location_verified !== true)
     const actual = row.missing ? "No clock-in" : row.location_verified === undefined && !row.sessions?.length ? "Unknown" : onSite && unverified ? "Mixed on-site / unverified" : onSite ? "On-site" : "Remote / unverified"
     const check = row.missing ? row.date > today ? "Not yet due" : mode === "off" ? "Not scheduled" : mode ? "No clock-in" : "Schedule not set"
-      : mode === "office" && !onSite ? "Office expected; unverified" : mode === "remote" && onSite ? "Remote planned; on-site recorded" : mode === "off" ? "Off-duty clock-in" : !mode ? "Schedule not set" : "Recorded"
-    return { ...row, planned: mode === "office" ? "Office" : mode === "remote" ? "Remote" : mode === "off" ? "Off duty" : "Not set", actual, schedule_check: check }
+      : mode === "office" && !onSite ? "Office expected; unverified" : mode === "remote" && onSite ? "Remote planned; on-site recorded" : mode === "off_site" && onSite ? "Off-site planned; on-site recorded" : mode === "off" ? "Off-duty clock-in" : !mode ? "Schedule not set" : "Recorded"
+    return { ...row, planned: mode === "office" ? "Office" : mode === "remote" ? "Remote" : mode === "off_site" ? "Off-site" : mode === "off" ? "Off duty" : "Not set", actual, schedule_check: check }
   }).sort((a, b) => a.date.localeCompare(b.date) || (a.employee?.name ?? "").localeCompare(b.employee?.name ?? ""))
 }

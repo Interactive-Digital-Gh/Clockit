@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     # Comma-separated list of allowed origins for the dashboard. "*" for any.
     cors_origins: str = "*"
 
+    # HR broadcasts rely on remote push in the employee mobile app.
+    announcements_enabled: bool = False
+
     # --- Public URLs ----------------------------------------------------------
     # The dashboard's own public origin — used to build the QR code's target
     # link. Override locally (e.g. APP_URL=http://localhost:3000) to test the

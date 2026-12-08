@@ -3,7 +3,7 @@
 
 import { addDays, format, isSameMonth, isWeekend, parseISO, startOfWeek, subDays } from "date-fns"
 
-import { plannedMode } from "@/lib/report-locations"
+import { effectiveMode } from "@/lib/report-locations"
 import type { AttendanceRecord, AttendanceSession, Employee } from "@/lib/types"
 
 /** Mirrors Backend settings.shift_start_hour / shift_start_minute (08:30). */
@@ -86,7 +86,7 @@ export function recordsByEmployee(records: AttendanceRecord[]): Map<string, Map<
 
 /** Was this person expected in on `date`? Off-duty schedule days don't count as absences. */
 export function isExpected(employee: Employee, date: string): boolean {
-  return plannedMode(employee.work_schedule, date) !== "off"
+  return effectiveMode(employee, date) !== "off"
 }
 
 /** Consecutive working days, ending today, that the person clocked in late. */

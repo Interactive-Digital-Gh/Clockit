@@ -17,15 +17,15 @@ class QrAttendanceTests(unittest.TestCase):
             result = routes._qr_response(MagicMock(), qr)
             self.assertGreater(result.expires_in_seconds, 19)
             self.assertLessEqual(result.expires_in_seconds, 20)
-        with patch.object(routes, '_get_qr_settings', return_value=SimpleNamespace(rotation_seconds=None)):
-            self.assertIsNone(routes._qr_response(MagicMock(), qr).expires_in_seconds)
 
-    def test_seconds_range_and_manual(self):
-        for value in [None, 1, 30, 900, 86400]:
+    def test_refresh_interval_requires_a_whole_number_of_seconds(self):
+        for value in [1, 30, 97, 900, 86400]:
             self.assertEqual(AttendanceQrSettingsUpdate(rotation_seconds=value).rotation_seconds, value)
-        for value in [0, -1, 86401, 1.5]:
+        for value in [None, False, 0, -1, 86401, 1.5]:
             with self.assertRaises(ValidationError):
                 AttendanceQrSettingsUpdate(rotation_seconds=value)
+        with self.assertRaises(ValidationError):
+            AttendanceQrSettingsUpdate.model_validate({})
 
     def invoke_clock_in(self, endpoint, token):
         employee = SimpleNamespace(id="employee", agency=None)
@@ -57,10 +57,10 @@ class QrAttendanceTests(unittest.TestCase):
             self.assertFalse(save.call_args.kwargs['location_verified'])
             self.assertEqual(save.call_args.kwargs['verification_method'], 'manual')
 
-    def test_rotation_uses_seconds_not_minutes(self):
-        for age, rotates in [(29, False), (31, True)]:
+    def test_rotation_honors_a_custom_interval(self):
+        for age, rotates in [(96, False), (98, True)]:
             db = MagicMock()
-            db.scalar.return_value = SimpleNamespace(rotation_seconds=30)
+            db.scalar.return_value = SimpleNamespace(rotation_seconds=97)
             old = SimpleNamespace(created_at=datetime.now(timezone.utc) - timedelta(seconds=age))
             with patch.object(routes, '_current_qr', return_value=old):
                 result = routes._current_qr_autorotate(db)

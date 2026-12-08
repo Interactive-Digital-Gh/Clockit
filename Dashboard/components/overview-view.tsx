@@ -7,7 +7,7 @@ import { Bell, Clock, Megaphone, Timer, UsersRound } from "lucide-react"
 
 import { PageHeader } from "@/components/ui/page-header"
 import { SearchInput } from "@/components/ui/search-input"
-import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
 import { AgencyPill } from "@/components/agency-pill"
 import { InitialsAvatar, SectionCard, SectionHeader, TonePill } from "@/components/ui/section-card"
 import { useAttendanceRange, useEmployees } from "@/hooks/use-attendance"
@@ -69,15 +69,17 @@ export function OverviewView() {
   const { records, isLoading: recordsLoading } = useAttendanceRange(dateKey(windowStart), todayKey, POLL_MS)
   const isLoading = employeesLoading || recordsLoading
 
-  const [notifications, setNotifications] = useState<AdminNotification[]>([])
+  const announcementsEnabled = profile?.announcements_enabled === true
+  const [history, setHistory] = useState<AdminNotification[] | null>(null)
+  const [historyError, setHistoryError] = useState(false)
   useEffect(() => {
     let cancelled = false
     api
-      .notifications()
+      .announcementHistory()
       .then((data) => {
-        if (!cancelled) setNotifications(data)
+        if (!cancelled) setHistory(data)
       })
-      .catch(() => {})
+      .catch(() => { if (!cancelled) setHistoryError(true) })
     return () => {
       cancelled = true
     }
@@ -271,12 +273,13 @@ export function OverviewView() {
       <div className="grid gap-4 xl:grid-cols-2">
         <SectionCard className="p-6">
           <SectionHeader icon={Megaphone} title="Announcements">
-            <Button render={<Link href="/dashboard/notifications" />} nativeButton={false}>
-              New announcement
-            </Button>
+            {!announcementsEnabled && <TonePill tone="neutral">Coming soon</TonePill>}
+            <Link href="/dashboard/notifications" className={buttonVariants({ variant: announcementsEnabled ? "default" : "outline" })}>
+              {announcementsEnabled ? "New announcement" : "View preview"}
+            </Link>
           </SectionHeader>
           <ul className="pt-6">
-            {notifications.slice(0, 4).map((item) => (
+            {history?.slice(0, 4).map((item) => (
               <li key={item.id} className="flex items-center justify-between gap-4 border-t border-line py-5">
                 <div className="min-w-0">
                   <p className="truncate text-base leading-6 font-medium text-ink">{item.title}</p>
@@ -284,11 +287,14 @@ export function OverviewView() {
                     All agencies · {announcementWhen(item, now)}
                   </p>
                 </div>
-                <AnnouncementStatus item={item} />
+                <AnnouncementStatus item={item} paused={!announcementsEnabled} />
               </li>
             ))}
-            {notifications.length === 0 && (
-              <li className="border-t border-line py-10 text-center text-sm text-ink-tertiary">Nothing has been sent yet.</li>
+            {!history?.length && (
+              <li className="border-t border-line py-10 text-center text-sm text-ink-tertiary">
+                {!announcementsEnabled ? "Staff announcements will be available with the Clockit mobile app."
+                  : historyError ? "History is temporarily unavailable." : history ? "No announcements yet." : "Loading…"}
+              </li>
             )}
           </ul>
         </SectionCard>
@@ -338,7 +344,8 @@ export function announcementWhen(item: AdminNotification, now: Date): string {
   return format(date, "d MMM")
 }
 
-export function AnnouncementStatus({ item }: { item: AdminNotification }) {
+export function AnnouncementStatus({ item, paused }: { item: AdminNotification; paused: boolean }) {
+  if (item.status === "scheduled" && paused) return <TonePill tone="neutral">On hold</TonePill>
   if (item.status === "scheduled") return <TonePill tone="info">Scheduled</TonePill>
   if (item.status === "canceled") return <TonePill tone="neutral">Canceled</TonePill>
   return (

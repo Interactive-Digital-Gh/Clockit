@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_admin, require_roles
 from ..models import ROLE_EMPLOYEE, ROLE_TRAFFIC, USER_MANAGER_ROLES, Profile, TrafficDelegation
@@ -64,4 +65,7 @@ def set_password(
 
 @router.get("/me", response_model=MyProfileOut)
 def my_profile(admin: Profile = Depends(get_current_admin), db: Session = Depends(get_db)):
-    return MyProfileOut.model_validate(admin).model_copy(update={"traffic_coverage": active_coverage(db, admin)})
+    return MyProfileOut.model_validate(admin).model_copy(update={
+        "traffic_coverage": active_coverage(db, admin),
+        "announcements_enabled": get_settings().announcements_enabled,
+    })

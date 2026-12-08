@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
-import { ArrowUpRight, Download, MoreHorizontal, QrCode, TriangleAlert } from "lucide-react"
+import { ArrowUpRight, ChevronDown, Download, MoreHorizontal, QrCode, TriangleAlert } from "lucide-react"
 import { toast } from "sonner"
 
 import { PageHeader } from "@/components/ui/page-header"
@@ -23,11 +23,14 @@ import { useAttendanceRange } from "@/hooks/use-attendance"
 import { api, ApiError } from "@/lib/api"
 import { clockOf, dateKey, sessionsOf } from "@/lib/attendance-insights"
 import { watchQr } from "@/lib/qr-refresh"
-import { formatDate, pluralize } from "@/lib/utils"
+import { pluralize } from "@/lib/utils"
 import { ADMIN_ROLES, type AttendanceQrToken, type AttendanceRecord } from "@/lib/types"
 
 const KIOSK_PATH = "/kiosk/qr-code"
 const REFRESH_PRESETS = [30, 60, 300]
+const UNIT_SECONDS = { Seconds: 1, Minutes: 60, Hours: 3600 }
+type IntervalUnit = keyof typeof UNIT_SECONDS
+const MAX_INTERVAL_SECONDS = 86400
 
 export default function QrCodePage() {
   return (
@@ -74,6 +77,51 @@ function StatTile({ label, value }: { label: string; value: string }) {
   )
 }
 
+function CustomIntervalForm({ current, saving, onSave, onCancel }: {
+  current: number | null
+  saving: boolean
+  onSave: (seconds: number) => void
+  onCancel: () => void
+}) {
+  const initialUnit = current && current % 3600 === 0 ? "Hours" : current && current % 60 === 0 ? "Minutes" : "Seconds"
+  const [unit, setUnit] = useState<IntervalUnit>(initialUnit)
+  const [amount, setAmount] = useState(current ? String(current / UNIT_SECONDS[initialUnit]) : "")
+  const max = MAX_INTERVAL_SECONDS / UNIT_SECONDS[unit]
+  const valid = /^\d+$/.test(amount) && Number(amount) >= 1 && Number(amount) <= max
+
+  return (
+    <form id="custom-qr-interval" aria-label="Custom refresh interval" className="mt-4 rounded-2xl border border-line bg-canvas p-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (valid && !saving) onSave(Number(amount) * UNIT_SECONDS[unit])
+      }}>
+      <fieldset disabled={saving} className="grid grid-cols-2 gap-x-3 gap-y-2">
+        <label className={fieldLabel}>Duration
+          <input type="number" inputMode="numeric" min={1} max={max} step={1} required value={amount}
+            aria-describedby="qr-duration-hint" aria-invalid={amount !== "" && !valid} onChange={(event) => setAmount(event.target.value)}
+            className="mt-1.5 h-10 w-full rounded-xl border border-line-strong bg-card px-3 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-brand/50" />
+        </label>
+        <label className={fieldLabel}>Unit
+          <span className="relative mt-1.5 block">
+            <select value={unit} onChange={(event) => setUnit(event.target.value as IntervalUnit)}
+              className="h-10 w-full appearance-none rounded-xl border border-line-strong bg-card pr-8 pl-3 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-brand/50 forced-colors:appearance-auto">
+              {Object.keys(UNIT_SECONDS).map((item) => <option key={item}>{item}</option>)}
+            </select>
+            <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-ink-tertiary forced-colors:hidden" />
+          </span>
+        </label>
+        <p id="qr-duration-hint" className={`col-span-2 text-xs ${amount && !valid ? "text-danger-text" : "text-ink-secondary"}`}>
+          Enter a whole number from 1 to {max.toLocaleString("en-US")}.
+        </p>
+      </fieldset>
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>Cancel</Button>
+        <Button type="submit" disabled={!valid || saving}>{saving ? "Saving…" : "Save interval"}</Button>
+      </div>
+    </form>
+  )
+}
+
 function QrCodePageContent() {
   const [live, setLive] = useState<{ qr: AttendanceQrToken; at: number } | null>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -81,9 +129,10 @@ function QrCodePageContent() {
   const [tick, setTick] = useState(() => Date.now())
   const [isRotating, setIsRotating] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
-  // undefined until the setting has loaded; null means manual (never refreshes on its own).
-  const [rotationSeconds, setRotationSeconds] = useState<number | null | undefined>(undefined)
+  const [rotationSeconds, setRotationSeconds] = useState<number | null>(null)
+  const [loadingInterval, setLoadingInterval] = useState(true)
   const [savingInterval, setSavingInterval] = useState(false)
+  const [editingCustom, setEditingCustom] = useState(false)
 
   const [today] = useState(() => dateKey(new Date()))
   const { records } = useAttendanceRange(today, today, 60_000)
@@ -99,9 +148,8 @@ function QrCodePageContent() {
       .then((settings) => {
         if (!cancelled) setRotationSeconds(settings.rotation_seconds)
       })
-      .catch(() => {
-        // Non-fatal: the chips just show nothing selected.
-      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setLoadingInterval(false) })
     return () => {
       cancelled = true
     }
@@ -133,27 +181,21 @@ function QrCodePageContent() {
   const isAuto = remaining != null
   const progress = remaining != null && rotationSeconds ? Math.min(1, remaining / rotationSeconds) : 0
 
-  const chipValues = useMemo(() => {
-    const values = [...REFRESH_PRESETS]
-    if (rotationSeconds && !values.includes(rotationSeconds)) values.push(rotationSeconds)
-    return values.sort((a, b) => a - b)
-  }, [rotationSeconds])
-
-  const handleInterval = async (seconds: number | null) => {
-    if (savingInterval || seconds === rotationSeconds) return
-    const previous = rotationSeconds
-    setRotationSeconds(seconds)
+  const savedCustom = rotationSeconds !== null && !REFRESH_PRESETS.includes(rotationSeconds)
+  const handleInterval = async (seconds: number) => {
+    if (loadingInterval || savingInterval) return
+    if (seconds === rotationSeconds) {
+      setEditingCustom(false)
+      return
+    }
     setSavingInterval(true)
     try {
-      await api.updateQrSettings(seconds)
+      const saved = await api.updateQrSettings(seconds)
+      setRotationSeconds(saved.rotation_seconds)
+      setEditingCustom(false)
       setRefreshKey((key) => key + 1)
-      toast.success(
-        seconds == null
-          ? "The code now changes only when you reset it"
-          : `The code now refreshes every ${intervalLabel(seconds)}`,
-      )
+      toast.success(`The code now refreshes every ${intervalLabel(saved.rotation_seconds)}`)
     } catch (error: unknown) {
-      setRotationSeconds(previous)
       toast.error(error instanceof ApiError ? error.message : "Could not save the refresh setting")
     } finally {
       setSavingInterval(false)
@@ -202,7 +244,7 @@ function QrCodePageContent() {
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <SectionCard className="p-6">
           <SectionHeader icon={QrCode} title="Live code">
-            {qr && <TonePill tone={isAuto ? "success" : "neutral"}>{isAuto ? "Live" : "Fixed code"}</TonePill>}
+            {qr && <TonePill tone="success">Live</TonePill>}
           </SectionHeader>
 
           <div className="mx-auto mt-10 flex size-[340px] max-w-full items-center justify-center rounded-[36px] border border-line bg-card shadow-[0_16px_40px_-12px_rgba(33,75,146,0.1)]">
@@ -234,11 +276,7 @@ function QrCodePageContent() {
                   New code in {intervalLabel(remaining ?? 0)}
                 </p>
               </>
-            ) : (
-              <p className="pt-3 text-center text-sm leading-5 font-medium text-ink">
-                {qr?.created_at ? `In use since ${formatDate(qr.created_at)}. ` : ""}Changes only when you reset it.
-              </p>
-            )}
+            ) : null}
           </div>
 
           <div className="grid gap-4 pt-10 sm:grid-cols-3">
@@ -246,7 +284,7 @@ function QrCodePageContent() {
             <StatTile label="Last scan" value={scans.length ? clockOf(scans[scans.length - 1]) : "None"} />
             <StatTile
               label="Refreshes every"
-              value={rotationSeconds === undefined ? "…" : rotationSeconds == null ? "Manual" : intervalLabel(rotationSeconds, true)}
+              value={rotationSeconds == null ? (loadingInterval ? "…" : "—") : intervalLabel(rotationSeconds, true)}
             />
           </div>
 
@@ -271,23 +309,25 @@ function QrCodePageContent() {
 
           <p className={`${fieldLabel} pt-8`}>Refresh every</p>
           <div className="flex flex-wrap gap-2 pt-2.5">
-            {chipValues.map((seconds) => (
+            {REFRESH_PRESETS.map((seconds) => (
               <FilterChip
                 key={seconds}
-                active={rotationSeconds === seconds}
-                disabled={savingInterval}
+                active={!editingCustom && rotationSeconds === seconds}
+                disabled={loadingInterval || savingInterval}
                 onClick={() => handleInterval(seconds)}
               >
                 {intervalLabel(seconds)}
               </FilterChip>
             ))}
-            <FilterChip active={rotationSeconds === null} disabled={savingInterval} onClick={() => handleInterval(null)}>
-              Manual
+            <FilterChip active={editingCustom || savedCustom} aria-expanded={editingCustom}
+              aria-controls={editingCustom ? "custom-qr-interval" : undefined}
+              disabled={loadingInterval || savingInterval} onClick={() => setEditingCustom(!editingCustom)}>
+              Custom{savedCustom && rotationSeconds !== null && ` · ${intervalLabel(rotationSeconds, true)}`}
             </FilterChip>
           </div>
-          <p className={`${fieldHint} pt-3`}>
-            A code that refreshes can&apos;t be photographed and reused later. Manual keeps one code until you reset it.
-          </p>
+          {editingCustom && <CustomIntervalForm current={rotationSeconds} saving={savingInterval}
+            onSave={handleInterval} onCancel={() => setEditingCustom(false)} />}
+          <p className={`${fieldHint} pt-3`}>The same refresh interval applies to every reception display.</p>
 
           <div className="mt-6 border-t border-line pt-5">
             <p className={fieldLabel}>Display link</p>
@@ -303,11 +343,9 @@ function QrCodePageContent() {
           </div>
 
           <div className="mt-6 border-t border-line pt-5">
-            <p className={fieldLabel}>Printed backup</p>
+            <p className={fieldLabel}>Printed copy</p>
             <p className={`${fieldHint} pt-1.5`}>
-              {isAuto
-                ? "A printed code stops working at the next refresh. Switch to Manual first if you need one on the wall."
-                : "Print this and post it at the entrance. It works until you reset the code."}
+              Printed and downloaded codes expire at the next refresh.
             </p>
             <div className="pt-4">{downloadButton}</div>
           </div>

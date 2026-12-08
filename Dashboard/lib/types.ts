@@ -18,10 +18,17 @@ export interface Agency {
   geofence_radius_m: number | null
 }
 
-export type WorkMode = "office" | "remote" | "off"
-export interface WorkSchedule { pattern?: "cycle" | "monthly"; starts_on: string; weeks: WorkMode[][] }
+export type WorkMode = "office" | "remote" | "off_site" | "off"
+export interface WorkPattern { pattern?: "cycle" | "monthly"; starts_on: string; weeks: WorkMode[][] }
+export interface WorkSchedule extends WorkPattern { previous?: WorkPattern[] }
+export interface PersonalSchedule {
+  work_schedule: WorkSchedule | null
+  assignments: Record<string, WorkMode>
+  agency: string | null
+}
 
 export interface Employee {
+  assignments?: Record<string, WorkMode>
   work_schedule?: WorkSchedule | null
   expected_work_mode?: WorkMode | null
   id: string
@@ -75,7 +82,7 @@ export interface AttendanceQrToken {
 }
 
 export interface AttendanceQrSettings {
-  rotation_seconds: number | null
+  rotation_seconds: number
   updated_by: string | null
   updated_at: string | null
 }
@@ -88,6 +95,7 @@ export interface Profile {
   created_at: string | null
   is_traffic_mailbox: boolean
   traffic_coverage?: TrafficCoverage | null
+  announcements_enabled?: boolean
   has_google: boolean
   has_password: boolean
 }
@@ -105,6 +113,20 @@ export interface TrafficDelegation extends TrafficCoverage {
 
 export type StaffLocation = "office" | "home" | "off_site" | "client_program" | "off"
 
+export interface ScheduleDay {
+  day: string
+  regular: WorkMode | null
+  assignment: StaffLocation | null
+  detail: string | null
+  revision: number
+}
+export interface ScheduleWeek {
+  days: ScheduleDay[]
+  pattern: WorkPattern | null
+  version: string
+  can_repeat: boolean
+}
+
 export interface StaffWorkDay {
   planned_location: StaffLocation | null
   assignment_detail: string | null
@@ -118,6 +140,7 @@ export interface TrafficEmployee {
   name: string
   agency: string
   planned: string
+  repeat_label: string | null
   location: string
   schedule_check?: string
   clock_in: string | null

@@ -34,6 +34,7 @@ from ..schemas import (
     AttendanceQrSettingsUpdate,
     AttendanceWithEmployee,
     ClockInRequest,
+    PersonalSchedule,
 )
 from ..services import attendance as svc
 from ..services.network import classify_location, get_client_ip
@@ -127,7 +128,7 @@ def _current_qr(db: Session) -> AttendanceQr:
 def _get_qr_settings(db: Session) -> AttendanceQrSettings:
     qr_settings = db.scalar(select(AttendanceQrSettings).limit(1))
     if qr_settings is None:  # pre-seed safety net; migration 0009 seeds the singleton row
-        qr_settings = AttendanceQrSettings(rotation_seconds=None)
+        qr_settings = AttendanceQrSettings()
         db.add(qr_settings)
         db.commit()
         db.refresh(qr_settings)
@@ -135,27 +136,23 @@ def _get_qr_settings(db: Session) -> AttendanceQrSettings:
 
 
 def _current_qr_autorotate(db: Session) -> AttendanceQr:
-    """The active QR token, auto-rotating it first if the admin-configured
-    interval has elapsed since it was minted. rotation_seconds=None (the
-    default) means manual-only — identical to _current_qr()."""
+    """Rotate the active token once its configured lifetime has elapsed."""
     qr_settings = db.scalar(select(AttendanceQrSettings).with_for_update()) or _get_qr_settings(db)
     qr = _current_qr(db)
-    if qr_settings.rotation_seconds is not None:
-        elapsed = datetime.now(timezone.utc) - qr.created_at
-        if elapsed >= timedelta(seconds=qr_settings.rotation_seconds):
-            qr = AttendanceQr(token=_mint_qr_token(), rotated_by="auto")
-            db.add(qr)
-            db.commit()
-            db.refresh(qr)
+    elapsed = datetime.now(timezone.utc) - qr.created_at
+    if elapsed >= timedelta(seconds=qr_settings.rotation_seconds):
+        qr = AttendanceQr(token=_mint_qr_token(), rotated_by="auto")
+        db.add(qr)
+        db.commit()
+        db.refresh(qr)
     return qr
 
 
 def _qr_response(db: Session, qr: AttendanceQr) -> AttendanceQrOut:
     result = AttendanceQrOut.model_validate(qr)
     interval = _get_qr_settings(db).rotation_seconds
-    if interval is not None:
-        age = (datetime.now(timezone.utc) - qr.created_at).total_seconds()
-        result.expires_in_seconds = max(0, interval - age)
+    age = (datetime.now(timezone.utc) - qr.created_at).total_seconds()
+    result.expires_in_seconds = max(0, interval - age)
     return result
 
 
@@ -214,19 +211,32 @@ def update_qr_settings(
 
 
 # --- Personal (dashboard, any role) ----------------------------------------
+def profile_employee(db: Session, prof: Profile):
+    emp = None
+    if prof.google_sub:
+        emp = db.scalar(select(Employee).where(Employee.google_sub == prof.google_sub))
+    if emp is None:
+        emp = db.scalar(select(Employee).where(func.lower(Employee.email) == prof.email.lower()))
+    return emp
+
+
+@router.get("/my/schedule", response_model=PersonalSchedule)
+def my_schedule(db: Session = Depends(get_db), prof: Profile = Depends(get_current_admin)):
+    emp = profile_employee(db, prof)
+    if emp is None:
+        return PersonalSchedule(work_schedule=None, assignments={}, agency=None)
+    return PersonalSchedule(work_schedule=emp.work_schedule, assignments=emp.assignments,
+                            agency=emp.agency.name if emp.agency else None)
+
+
 @router.get("/my", response_model=list[AttendanceOut])
 def my_attendance_as_profile(
     db: Session = Depends(get_db),
     prof: Profile = Depends(get_current_admin),
     limit: int = Query(60, ge=1, le=365),
 ):
-    """The signed-in dashboard user's own attendance, resolved to their
-    employee record by Google identity or email. Empty if they have none."""
-    emp = None
-    if prof.google_sub:
-        emp = db.scalar(select(Employee).where(Employee.google_sub == prof.google_sub))
-    if emp is None:
-        emp = db.scalar(select(Employee).where(func.lower(Employee.email) == prof.email.lower()))
+    """The signed-in dashboard user's own history."""
+    emp = profile_employee(db, prof)
     if emp is None:
         return []
     stmt = (

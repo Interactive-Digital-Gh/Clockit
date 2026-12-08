@@ -1,10 +1,10 @@
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from pydantic import ValidationError
 from app.schemas import WorkSchedule, EmployeeUpdate, EmployeeCreate
-from app.services.work_schedule import scheduled_mode
+from app.services.work_schedule import scheduled_mode, with_pattern
 from app.routers.employees import update_employee, create_employee
 
 REMOTE = ['remote'] * 5 + ['off', 'off']
@@ -36,6 +36,30 @@ class WorkScheduleTests(unittest.TestCase):
             self.assertEqual(scheduled_mode(schedule, date(2026, 11, day)), expected)
         self.assertEqual(scheduled_mode(schedule, date(2026, 12, 7)), 'remote')
 
+    def test_staggered_home_weeks_across_year(self):
+        start = date(2026, 12, 7)
+        office = ["office"] * 5 + ["off"] * 2
+        for length in (2, 3, 5, 13, 52):
+            schedules = [
+                WorkSchedule(starts_on=start, weeks=[REMOTE if i == slot else office for i in range(length)])
+                .model_dump(mode="json")
+                for slot in range(length)
+            ]
+            for week in range(2 * length):
+                friday = start + timedelta(weeks=week, days=4)
+                modes = [scheduled_mode(schedule, friday) for schedule in schedules]
+                self.assertEqual(modes.count("remote"), 1)
+                self.assertEqual(modes[week % length], "remote")
+                self.assertEqual(scheduled_mode(schedules[0], friday + timedelta(days=1)), "off")
+
+    def test_patterns_can_be_inserted_between_existing_start_dates(self):
+        plan = {"starts_on": "2026-11-09", "weeks": [REMOTE]}
+        for start, mode in [("2026-12-07", "office"), ("2026-11-23", "off_site")]:
+            plan = with_pattern(plan, {"starts_on": start, "weeks": [[mode] * 7]})
+        for day, mode in [(date(2026, 11, 16), "remote"), (date(2026, 11, 30), "off_site"),
+                          (date(2026, 12, 7), "office")]:
+            self.assertEqual(scheduled_mode(plan, day), mode)
+
     def test_monthly_resets_including_leap_day(self):
         schedule = WorkSchedule(pattern='monthly', starts_on=date(2028, 1, 1), weeks=[REMOTE, REMOTE, ['office'] * 7, ['office'] * 7, ['office'] * 7]).model_dump(mode='json')
         self.assertEqual(scheduled_mode(schedule, date(2028, 2, 14)), 'remote')
@@ -49,7 +73,7 @@ class WorkScheduleTests(unittest.TestCase):
             WorkSchedule(pattern='monthly', starts_on=date(2028, 1, 2), weeks=[REMOTE] * 5)
 
     def test_reject_invalid_patterns(self):
-        for weeks in [[], [REMOTE] * 9, [['office']], [['unknown'] * 7]]:
+        for weeks in [[], [REMOTE] * 53, [['office']], [['unknown'] * 7]]:
             with self.assertRaises(ValidationError):
                 self.schedule(weeks=weeks if weeks else [[]])
         with self.assertRaises(ValidationError):

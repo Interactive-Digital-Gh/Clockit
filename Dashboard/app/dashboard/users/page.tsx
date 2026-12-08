@@ -70,10 +70,12 @@ const FILTERS: { key: Filter; label: string; match: (role: Role) => boolean }[] 
 // What each role can open in this dashboard. Mirrors the sidebar and page guards.
 const ACCESS_COLUMNS = ["Front desk", "Traffic", "HR", "IT"] as const
 const ACCESS_ROWS: { area: string; access: [boolean, boolean, boolean, boolean] }[] = [
-  { area: "Today and attendance", access: [true, false, true, true] },
+  { area: "My day and my attendance", access: [true, true, true, true] },
+  { area: "Team attendance", access: [true, false, true, true] },
   { area: "Work schedules", access: [false, true, true, true] },
   { area: "Reports", access: [true, true, true, true] },
   { area: "Employee data", access: [false, false, true, true] },
+  { area: "Reset employee passwords", access: [false, false, false, true] },
   { area: "Announcements", access: [false, false, true, true] },
   { area: "Agencies", access: [false, false, true, true] },
   { area: "QR codes", access: [false, false, false, true] },
@@ -301,8 +303,8 @@ function UsersPageContent() {
             </table>
           </div>
           <p className="p-6 pt-4 text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
-            Superadmins have the same access as IT. Traffic managers set who works from home on which days. Everyone,
-            whatever their role, can see their own attendance.
+            Every role includes personal clock-in, clock-out, schedules, and attendance history.
+            Superadmins have the same workspace access as IT.
           </p>
         </SectionCard>
       </div>

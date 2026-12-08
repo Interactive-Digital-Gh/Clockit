@@ -8,15 +8,16 @@ import { ClockDial } from "@/components/clock-dial"
 import { PageHeader } from "@/components/ui/page-header"
 import { SectionCard, SectionHeader, TonePill, type Tone } from "@/components/ui/section-card"
 import { clockOf, dateKey, hoursOf, workWeek } from "@/lib/attendance-insights"
-import { plannedMode } from "@/lib/report-locations"
+import { effectiveMode } from "@/lib/report-locations"
 import { cn } from "@/lib/utils"
 import { useMyAttendance } from "@/hooks/use-my-attendance"
 import { useProfile } from "@/hooks/use-profile"
-import type { AttendanceRecord, WorkMode, WorkSchedule } from "@/lib/types"
+import type { AttendanceRecord, WorkMode, PersonalSchedule } from "@/lib/types"
 
 const MODE: Record<WorkMode, { label: string; tone: Tone }> = {
   remote: { label: "Home", tone: "info" },
   office: { label: "Office", tone: "neutral" },
+  off_site: { label: "Offsite work", tone: "info" },
   off: { label: "Off", tone: "neutral" },
 }
 
@@ -43,31 +44,31 @@ function greeting(now: Date, name: string): string {
 }
 
 /** Where a day was worked, as far as the record can say. */
-export function placeOf(record: AttendanceRecord, schedule: WorkSchedule | null | undefined): "Office" | "Home" | "Off-site" {
+export function placeOf(record: AttendanceRecord, plan: PersonalSchedule | null): "Office" | "Home" | "Off-site" {
   if (record.location_verified) return "Office"
-  return plannedMode(schedule, record.date) === "remote" ? "Home" : "Off-site"
+  return effectiveMode(plan, record.date) === "remote" ? "Home" : "Off-site"
 }
 
 /** Today for staff: clock in from a desk on a home day, or be pointed to reception on an office day. */
 export function StaffTodayView() {
   const { profile } = useProfile()
-  const { records, today, isLoading, working, now, clockIn, clockOut, schedule, agency } = useMyAttendance(30)
+  const { records, today, isLoading, working, now, clockIn, clockOut, plan, modeToday: mode, agency } = useMyAttendance(30)
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] ?? ""
   const todayKey = now ? dateKey(now) : ""
-  const mode = now ? plannedMode(schedule, todayKey) : undefined
   const isIn = !!today && !today.clock_out_time
   const isOut = !!today?.clock_out_time
   const late = today?.status === "late"
   // A desk clock-in is for home days. With no schedule on file there is nothing to hold someone to, so it stays open.
   const deskAllowed = mode !== "office"
-  const todayPlace = today ? placeOf(today, schedule) : null
+  const todayPlace = today ? placeOf(today, plan) : null
 
   const dayLine = !now
     ? " "
     : `${format(now, "EEEE d MMMM")}. ${
         mode === "remote" ? "You’re working from home today."
           : mode === "office" ? `Office day${agency ? ` at ${agency}` : ""}.`
+            : mode === "off_site" ? "You’re scheduled to work offsite today."
             : mode === "off" ? "You’re not scheduled to work today."
               : "No work schedule is set for you yet."
       }`
@@ -104,6 +105,10 @@ export function StaffTodayView() {
       pill = <TonePill tone="neutral" className="px-[30px] py-1.5">Office day</TonePill>
       title = "Clock in at reception"
       text = `Today is an office day${agency ? ` at ${agency}` : ""}. Scan the Clockit code at the front desk with your phone.`
+    } else if (mode === "off_site") {
+      pill = <TonePill tone="info" className="px-[30px] py-1.5">Offsite work</TonePill>
+      title = "Ready to start?"
+      text = "Clock in here when you start your offsite assignment."
     } else if (mode === "remote") {
       pill = <TonePill tone="info" className="bg-brand-subtle px-[30px] py-1.5 text-brand">Home day</TonePill>
       title = "Ready to start?"
@@ -119,7 +124,7 @@ export function StaffTodayView() {
         <button
           type="button"
           className={again ? quietAction : primaryAction}
-          onClick={() => clockIn({ shareLocation: mode !== "remote" })}
+          onClick={clockIn}
           disabled={working}
         >
           {working ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Clock aria-hidden="true" />}
@@ -130,7 +135,7 @@ export function StaffTodayView() {
       action = (
         <p className="flex items-center gap-3 rounded-[20px] bg-brand-subtle px-5 py-3.5 text-[13px] leading-[18px] tracking-[0.1px] text-brand">
           <QrCode aria-hidden="true" className="size-5 shrink-0" />
-          Clocking in from a computer only works on home days.
+          Use the reception code for your office clock-in.
         </p>
       )
     }
@@ -140,7 +145,7 @@ export function StaffTodayView() {
   const week = now ? workWeek(now) : []
   const byDate = new Map(records.map((record) => [record.date, record]))
   if (today) byDate.set(today.date, today)
-  const homeDays = week.filter((day) => plannedMode(schedule, dateKey(day)) === "remote").map((day) => format(day, "EEE"))
+  const homeDays = week.filter((day) => effectiveMode(plan, dateKey(day)) === "remote").map((day) => format(day, "EEE"))
   const recent = todayKey ? records.filter((record) => record.date < todayKey).slice(0, 5) : []
 
   return (
@@ -172,7 +177,7 @@ export function StaffTodayView() {
           <ul className="mt-[26px] -mx-3 flex flex-col gap-2.5">
             {week.map((day) => {
               const key = dateKey(day)
-              const planned = plannedMode(schedule, key)
+              const planned = effectiveMode(plan, key)
               const record = byDate.get(key)
               const isToday = key === todayKey
               return (
@@ -198,7 +203,7 @@ export function StaffTodayView() {
             })}
           </ul>
           <p className="mt-auto px-2 pt-6 text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
-            {!schedule ? "No work schedule is set for you yet." : homeDays.length ? `Home days: ${listOf(homeDays)}` : "No home days this week."}
+            {!week.some((day) => effectiveMode(plan, dateKey(day))) ? "No work schedule is set for you yet." : homeDays.length ? `Home days: ${listOf(homeDays)}` : "No home days this week."}
           </p>
         </SectionCard>
       </div>
@@ -216,7 +221,7 @@ export function StaffTodayView() {
                 <div className="min-w-0">
                   <p className="text-base leading-6 font-medium text-ink">{format(parseISO(record.date), "EEE d MMM")}</p>
                   <p className="text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
-                    {placeOf(record, schedule)} · {clockOf(record.clock_in_time)}
+                    {placeOf(record, plan)} · {clockOf(record.clock_in_time)}
                     {record.clock_out_time ? ` to ${clockOf(record.clock_out_time)}` : ", no clock-out"}
                   </p>
                 </div>

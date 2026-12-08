@@ -2,25 +2,24 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { startOfMonth } from "date-fns"
-import { MoreHorizontal, UsersRound } from "lucide-react"
+import { CalendarDays, MoreHorizontal, UsersRound } from "lucide-react"
 import { toast } from "sonner"
 
 import { PageHeader } from "@/components/ui/page-header"
 import { SearchInput } from "@/components/ui/search-input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog } from "@/components/ui/dialog"
 import { FilterChip, Pager, PersonCell, SectionCard, SectionHeader, TonePill, type Tone } from "@/components/ui/section-card"
+import { Button } from "@/components/ui/button"
 import { AgencyPill } from "@/components/agency-pill"
+import { EmployeeDetailsDialog } from "@/components/employee-details-dialog"
 import { EmployeeSchedule } from "@/components/employee-schedule"
 import { RequireRole } from "@/components/require-role"
-import { SetPasswordButton } from "@/components/set-password-button"
 import { useAttendanceRange } from "@/hooks/use-attendance"
 import { api, ApiError } from "@/lib/api"
 import { clockOf, dateKey, isExpected, recordsByEmployee, workdaysBetween } from "@/lib/attendance-insights"
 import { cn, pluralize } from "@/lib/utils"
-import { ADMIN_ROLES, type Agency, type AttendanceRecord, type Employee } from "@/lib/types"
+import { ADMIN_ROLES, USER_MANAGER_ROLES, type Agency, type AttendanceRecord, type Employee } from "@/lib/types"
 
-const UNASSIGNED = "unassigned"
 const PAGE_SIZE = 9
 
 type Filter = "all" | "active" | "inactive" | "unassigned"
@@ -37,7 +36,7 @@ function todayStatus(employee: Employee, record: AttendanceRecord | undefined, t
   return { label: "Not in yet", tone: "neutral" }
 }
 
-function EmployeesPageContent() {
+function EmployeesPageContent({ canSetPasswords }: { canSetPasswords: boolean }) {
   const [now] = useState(() => new Date())
   const todayKey = dateKey(now)
   const [employees, setEmployees] = useState<Employee[]>([])
@@ -48,6 +47,9 @@ function EmployeesPageContent() {
   const [filter, setFilter] = useState<Filter>("all")
   const [page, setPage] = useState(1)
   const [managingId, setManagingId] = useState<string | null>(null)
+
+  const [savingAgencies, setSavingAgencies] = useState<Set<string>>(() => new Set())
+  const [schedulingId, setSchedulingId] = useState<string | null>(null)
 
   const monthStart = startOfMonth(now)
   const { records } = useAttendanceRange(dateKey(monthStart), todayKey)
@@ -69,17 +71,23 @@ function EmployeesPageContent() {
     }
   }, [])
 
-  const handleAgencyChange = async (id: string, agencyId: string) => {
-    const previous = employees
-    const nextAgencyId = agencyId === UNASSIGNED ? null : agencyId
-    const nextAgency = agencies.find((a) => a.id === nextAgencyId) ?? null
-    setEmployees((prev) => prev.map((e) => (e.id === id ? { ...e, agency_id: nextAgencyId, agency: nextAgency } : e)))
+  const handleAgencyChange = async (employee: Employee, agencyId: string | null) => {
+    if (employee.agency_id === agencyId || savingAgencies.has(employee.id)) return
+    setSavingAgencies((current) => new Set(current).add(employee.id))
+    const agency = agencies.find((item) => item.id === agencyId) ?? null
+    setEmployees((current) => current.map((e) => e.id === employee.id ? { ...e, agency_id: agencyId, agency } : e))
     try {
-      await api.updateEmployee(id, { agency_id: nextAgencyId })
+      await api.updateEmployee(employee.id, { agency_id: agencyId })
       toast.success("Agency updated")
     } catch (error) {
-      setEmployees(previous) // revert on failure
+      setEmployees((current) => current.map((e) => e.id === employee.id ? { ...e, agency_id: employee.agency_id, agency: employee.agency } : e))
       toast.error(error instanceof ApiError ? error.message : "Failed to update agency")
+    } finally {
+      setSavingAgencies((current) => {
+        const next = new Set(current)
+        next.delete(employee.id)
+        return next
+      })
     }
   }
 
@@ -142,6 +150,8 @@ function EmployeesPageContent() {
   const currentPage = Math.min(page, pageCount)
   const pageRows = visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
   const managing = managingId ? (employees.find((e) => e.id === managingId) ?? null) : null
+
+  const scheduling = employees.find((employee) => employee.id === schedulingId)
 
   const selectFilter = (next: Filter) => {
     setFilter(next)
@@ -211,6 +221,7 @@ function EmployeesPageContent() {
                 <th>Job title</th>
                 <th>Today</th>
                 <th>This month</th>
+                <th><span className="sr-only">Work schedule</span></th>
                 <th className="w-16 pr-6">
                   <span className="sr-only">Manage</span>
                 </th>
@@ -250,6 +261,11 @@ function EmployeesPageContent() {
                         </span>
                       )}
                     </td>
+                    <td className="pr-2 text-right">
+                      <Button variant="outline" size="sm" aria-label={`Edit schedule for ${employee.name}`} onClick={() => setSchedulingId(employee.id)}>
+                        <CalendarDays aria-hidden="true" /> Schedule
+                      </Button>
+                    </td>
                     <td className="pr-6 text-right">
                       <button
                         type="button"
@@ -280,87 +296,25 @@ function EmployeesPageContent() {
         />
       </SectionCard>
 
-      <Dialog open={!!managing} onOpenChange={(open) => !open && setManagingId(null)}>
-        <DialogContent>
-          {managing && (
-            <>
-              <DialogHeader>
-                <DialogTitle>{managing.name}</DialogTitle>
-                <DialogDescription>
-                  {[managing.emp_id, managing.job_title, managing.email].filter(Boolean).join(" · ") || "No details on file"}
-                </DialogDescription>
-              </DialogHeader>
-              <dl className="divide-y divide-line text-sm">
-                <div className="flex items-center justify-between gap-4 py-3">
-                  <dt className="text-ink-secondary">Agency</dt>
-                  <dd>
-                    <Select
-                      value={managing.agency_id ?? UNASSIGNED}
-                      onValueChange={(value) => value && handleAgencyChange(managing.id, value)}
-                    >
-                      <SelectTrigger className={cn("w-48", !managing.agency_id && "border-warning-solid text-warning-text")}>
-                        <SelectValue>
-                          {() =>
-                            managing.agency_id
-                              ? (agencies.find((a) => a.id === managing.agency_id)?.name ?? "—")
-                              : "Unassigned"
-                          }
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={UNASSIGNED}>Unassigned</SelectItem>
-                        {agencies.map((agency) => (
-                          <SelectItem key={agency.id} value={agency.id}>
-                            {agency.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-4 py-3">
-                  <dt className="text-ink-secondary">Work schedule</dt>
-                  <dd>
-                    <EmployeeSchedule
-                      employee={managing}
-                      onSaved={(updated) =>
-                        setEmployees((current) => current.map((e) => (e.id === updated.id ? updated : e)))
-                      }
-                    />
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-4 py-3">
-                  <dt className="text-ink-secondary">Mobile password</dt>
-                  <dd>
-                    {managing.email && managing.is_active ? (
-                      <SetPasswordButton
-                        email={managing.email}
-                        label="Set password"
-                        maxLength={256}
-                        description={
-                          <>
-                            Set or reset the password <b>{managing.email}</b> uses to sign in to the Clockit mobile app.
-                          </>
-                        }
-                        onSave={(password) => api.setEmployeePassword(managing.id, password)}
-                      />
-                    ) : (
-                      <span className="text-ink-tertiary">{managing.is_active ? "No email on file" : "Inactive"}</span>
-                    )}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-4 py-3">
-                  <dt className="text-ink-secondary">Status</dt>
-                  <dd>
-                    <TonePill tone={managing.is_active ? "success" : "neutral"}>
-                      {managing.is_active ? "Active" : "Inactive"}
-                    </TonePill>
-                  </dd>
-                </div>
-              </dl>
-            </>
-          )}
-        </DialogContent>
+      <Dialog open={!!managing || !!scheduling} onOpenChange={(open) => {
+        if (!open) {
+          if (scheduling) setSchedulingId(null)
+          else setManagingId(null)
+        }
+      }}>
+        {scheduling ? (
+          <EmployeeSchedule key={scheduling.id} employee={scheduling} onClose={() => setSchedulingId(null)}
+            onSaved={(updated) => setEmployees((current) => current.map((e) => e.id === updated.id ? updated : e))} />
+        ) : managing && (
+          <EmployeeDetailsDialog
+            employee={managing}
+            agencies={agencies}
+            savingAgency={savingAgencies.has(managing.id)}
+            canSetPasswords={canSetPasswords}
+            onAgencyChange={(agencyId) => handleAgencyChange(managing, agencyId)}
+            onEditSchedule={() => setSchedulingId(managing.id)}
+          />
+        )}
       </Dialog>
     </div>
   )
@@ -369,7 +323,7 @@ function EmployeesPageContent() {
 export default function EmployeesPage() {
   return (
     <RequireRole allowed={ADMIN_ROLES}>
-      <EmployeesPageContent />
+      {(profile) => <EmployeesPageContent canSetPasswords={USER_MANAGER_ROLES.includes(profile.role)} />}
     </RequireRole>
   )
 }

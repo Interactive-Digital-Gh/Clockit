@@ -33,11 +33,12 @@ export function useAttendanceRange(dateFrom: string, dateTo: string, pollMs?: nu
   return { records: isLoading ? [] : state.records, isLoading }
 }
 
-export function useEmployees() {
+export function useEmployees(enabled = true) {
   const [employees, setEmployees] = React.useState<Employee[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
 
   React.useEffect(() => {
+    if (!enabled) return
     let cancelled = false
     api
       .employees()
@@ -51,7 +52,7 @@ export function useEmployees() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [enabled])
 
   return { employees, isLoading }
 }

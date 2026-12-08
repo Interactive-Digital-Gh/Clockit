@@ -29,7 +29,7 @@ import type { StaffLocation, TrafficCoverage, TrafficEmployee } from "@/lib/type
 const locationLabels: Record<StaffLocation, string> = {
   office: "Office",
   home: "Working from home",
-  off_site: "Off-site",
+  off_site: "Offsite work",
   client_program: "Client program",
   off: "Off duty",
 }
@@ -210,8 +210,8 @@ function TrafficPageContent({ coverage, canDelegate }: { coverage?: TrafficCover
           </div>
           <p className="mt-5 text-sm leading-5 text-white/[0.78]">
             {busiest
-              ? `${format(busiest, "EEEE")} is the quietest office day this week, with ${people(peak)} at home.`
-              : "Everyone with a schedule is planned in the office this week."}
+              ? `${format(busiest, "EEEE")} has the most people scheduled at home this week, with ${people(peak)} at home.`
+              : "No home days are scheduled this week."}
           </p>
         </section>
       </div>

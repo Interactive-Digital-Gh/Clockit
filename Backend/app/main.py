@@ -10,7 +10,7 @@ from sqlalchemy import select
 from .config import get_settings
 from .database import SessionLocal
 from .models import AdminNotification
-from .routers import agencies, attendance, auth, employees, issues, notifications, profiles, reports, traffic
+from .routers import agencies, attendance, auth, employees, issues, notifications, profiles, reports, schedules, traffic
 from .services.push import dispatch_notification
 
 settings = get_settings()
@@ -41,9 +41,15 @@ async def _poll_scheduled_notifications():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not settings.announcements_enabled:
+        yield
+        return
     task = asyncio.create_task(_poll_scheduled_notifications())
-    yield
-    task.cancel()
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 app = FastAPI(
@@ -68,6 +74,7 @@ app.include_router(attendance.router)
 app.include_router(profiles.router)
 app.include_router(reports.router)
 app.include_router(traffic.router)
+app.include_router(schedules.router)
 app.include_router(notifications.router)
 app.include_router(issues.router)
 

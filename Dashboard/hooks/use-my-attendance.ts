@@ -5,35 +5,40 @@ import { toast } from "sonner"
 
 import { api, ApiError } from "@/lib/api"
 import { getLocation } from "@/lib/geolocation"
-import type { AttendanceRecord, WorkSchedule } from "@/lib/types"
+import { dateKey } from "@/lib/attendance-insights"
+import { effectiveMode } from "@/lib/report-locations"
+import type { AttendanceRecord, PersonalSchedule } from "@/lib/types"
 
 /** The signed-in person's own attendance: today's record, their history, and the two clock actions. */
 export function useMyAttendance(limit = 90) {
   const [records, setRecords] = React.useState<AttendanceRecord[]>([])
   const [today, setToday] = React.useState<AttendanceRecord | null>(null)
+  const [plan, setPlan] = React.useState<PersonalSchedule | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
   const [working, setWorking] = React.useState(false)
   // The clock starts after mount so the server-rendered page carries no time of its own.
   const [now, setNow] = React.useState<Date | null>(null)
 
   const load = React.useCallback(
-    () => Promise.all([api.myToday(), api.myAttendance(limit)]),
+    () => Promise.all([api.myToday(), api.myAttendance(limit), api.mySchedule()]),
     [limit]
   )
 
   const refresh = React.useCallback(async () => {
-    const [todayRecord, history] = await load()
+    const [todayRecord, history, schedule] = await load()
     setToday(todayRecord)
     setRecords(history)
+    setPlan(schedule)
   }, [load])
 
   React.useEffect(() => {
     let cancelled = false
     load()
-      .then(([todayRecord, history]) => {
+      .then(([todayRecord, history, schedule]) => {
         if (cancelled) return
         setToday(todayRecord)
         setRecords(history)
+        setPlan(schedule)
       })
       .catch(() => {})
       .finally(() => {
@@ -54,12 +59,18 @@ export function useMyAttendance(limit = 90) {
     }
   }, [])
 
-  /** `shareLocation: false` sends nothing about where the person is — the promise made on a home day. */
+  const modeToday = now ? effectiveMode(plan, dateKey(now)) : undefined
+
   const clockIn = React.useCallback(
-    async ({ shareLocation = true }: { shareLocation?: boolean } = {}) => {
+    async () => {
       setWorking(true)
       try {
-        await api.myClockIn(shareLocation ? await getLocation() : {})
+        const mode = effectiveMode(plan, dateKey(new Date()))
+        if (mode === "office") {
+          toast.info("Scan the code at reception to clock in.")
+          return
+        }
+        await api.myClockIn(mode === "remote" ? {} : await getLocation())
         await refresh()
         toast.success("Clocked in")
       } catch (error: unknown) {
@@ -68,7 +79,7 @@ export function useMyAttendance(limit = 90) {
         setWorking(false)
       }
     },
-    [refresh]
+    [plan, refresh]
   )
 
   const clockOut = React.useCallback(async () => {
@@ -89,9 +100,5 @@ export function useMyAttendance(limit = 90) {
     }
   }, [refresh])
 
-  // The schedule and agency ride along on the person's own records; the latest one will do.
-  const employee = (today ?? records[0])?.employee ?? null
-  const schedule: WorkSchedule | null = today?.employee?.work_schedule ?? records[0]?.employee?.work_schedule ?? null
-
-  return { records, today, isLoading, working, now, clockIn, clockOut, schedule, agency: employee?.agency?.name ?? null }
+  return { records, today, isLoading, working, now, clockIn, clockOut, plan, modeToday, agency: plan?.agency ?? null }
 }

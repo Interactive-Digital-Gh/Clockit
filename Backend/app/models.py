@@ -107,12 +107,22 @@ class Employee(Base):
     attendance: Mapped[list["AttendanceRecord"]] = relationship(
         back_populates="employee", cascade="all, delete-orphan"
     )
+    planned_days: Mapped[list["StaffWorkDay"]] = relationship(
+        primaryjoin="and_(Employee.id == StaffWorkDay.employee_id, StaffWorkDay.planned_location.is_not(None))",
+        viewonly=True,
+    )
+
+    @property
+    def assignments(self) -> dict[date, str]:
+        modes = {"home": "remote", "client_program": "off_site"}
+        return {row.day: modes.get(row.planned_location, row.planned_location) for row in self.planned_days}
 
     @property
     def expected_work_mode(self) -> str | None:
         from .services.work_schedule import scheduled_mode
         from .services.attendance import today
-        return scheduled_mode(self.work_schedule, today())
+        day = today()
+        return self.assignments.get(day) or scheduled_mode(self.work_schedule, day)
 
 
 class StaffWorkDay(Base):
@@ -238,15 +248,14 @@ class AttendanceQr(Base):
 
 
 class AttendanceQrSettings(Base):
-    """Singleton row controlling automatic QR rotation. rotation_seconds=None
-    means manual-only (today's behavior, and the seeded default)."""
+    """Automatic refresh interval for the shared attendance QR code."""
 
     __tablename__ = "attendance_qr_settings"
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
     )
-    rotation_seconds: Mapped[int | None] = mapped_column(Integer)
+    rotation_seconds: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("30"))
     updated_by: Mapped[str | None] = mapped_column(String)  # profile email
     # Set explicitly on every PATCH (see routers/attendance.py) rather than
     # relying on an onupdate= hook, to avoid adding a new sqlalchemy.func import.

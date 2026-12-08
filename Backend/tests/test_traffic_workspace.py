@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import get_db
 from app.main import app
-from app.models import Agency, AttendanceRecord, AttendanceSession, Employee, Profile, StaffWorkDay, TrafficDelegation
+from app.models import ALL_ROLES, Agency, AttendanceRecord, AttendanceSession, Employee, Profile, StaffWorkDay, TrafficDelegation
 from app.security import TYPE_ADMIN, create_access_token
 from app.services import traffic
 from app.services.report_email import build_report, send_report
@@ -83,6 +83,35 @@ class TrafficWorkspaceTests(unittest.TestCase):
 
     def get(self, path, profile):
         return self.client.get(path, headers=self.headers(profile))
+
+    def test_hr_can_schedule_employees_but_only_user_managers_can_set_their_password(self):
+        employee = self.new(Employee, name="Agency employee", email="agency.employee@example.org",
+                            agency=self.other, password_hash="existing-hash")
+        hr = self.new(Profile, role="hr", email="hr.manager@example.org")
+        super_admin = self.new(Profile, role="super_admin", email="super.admin@example.org")
+        self.db.commit()
+        week_path = f"/schedules/{employee.id}/week/{self.day}"
+        week = self.get(week_path, hr)
+        self.assertEqual(week.status_code, 200, week.text)
+        change = {"day": str(self.day), "location": "off_site", "revision": 0}
+        saved = self.client.patch(week_path, headers=self.headers(hr),
+                                  json={"version": week.json()["version"], "days": [change]})
+        self.assertEqual(saved.status_code, 204, saved.text)
+        self.assertEqual(self.get(week_path, hr).json()["days"][0]["assignment"], "off_site")
+
+        path = f"/employees/{employee.id}/password"
+        with patch("app.routers.employees.hash_password", return_value="updated-hash") as hash_password:
+            for profile in (hr, self.member, self.operator):
+                response = self.client.patch(path, headers=self.headers(profile), json={"password": "test-password"})
+                self.assertEqual(response.status_code, 403, response.text)
+            hash_password.assert_not_called()
+            self.db.refresh(employee)
+            self.assertEqual(employee.password_hash, "existing-hash")
+            for profile in (self.admin, super_admin):
+                response = self.client.patch(path, headers=self.headers(profile), json={"password": "test-password"})
+                self.assertEqual(response.status_code, 204, response.text)
+            self.db.refresh(employee)
+            self.assertEqual(employee.password_hash, "updated-hash")
 
     def test_traffic_roles_see_id_only_rows_and_downloads(self):
         assigned = self.client.patch(f"/profiles/{self.member.id}/role", headers=self.headers(self.admin), json={"role": "traffic"})
@@ -225,6 +254,31 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.assertEqual(arrival.json()["employee_id"], str(employee.id))
         self.assertIsNone(arrival.json()["clock_out_time"])
 
+    def test_personal_attendance_follows_the_employee_across_role_changes(self):
+        weeks = [["office", "remote", "off_site", "office", "remote", "off", "off"]]
+        employee = self.new(Employee, name="Team member", email=self.member.email, agency=self.hq,
+                            work_schedule={"starts_on": str(self.day), "weeks": weeks})
+        for index, role in enumerate(ALL_ROLES):
+            with self.subTest(role=role), patch("app.services.attendance.datetime") as clock:
+                self.member.role = role
+                self.db.commit()
+                # SQLite returns timestamps without tzinfo. Use its UTC representation for the test clock.
+                start = self.when.replace(tzinfo=None) + timedelta(days=index)
+                clock.now.return_value = start
+                headers = self.headers(self.member)
+                self.assertEqual(self.get("/attendance/my/schedule", self.member).json()["work_schedule"]["weeks"], weeks)
+                arrival = self.client.post("/attendance/my/clock-in", headers=headers, json={})
+                self.assertEqual(arrival.status_code, 200, arrival.text)
+                self.assertEqual(arrival.json()["employee_id"], str(employee.id))
+                self.assertEqual(self.get("/attendance/my/today", self.member).json()["id"], arrival.json()["id"])
+                clock.now.return_value = start + timedelta(hours=2)
+                departure = self.client.post("/attendance/my/clock-out", headers=headers)
+                self.assertEqual(departure.status_code, 200, departure.text)
+                self.assertIsNotNone(departure.json()["clock_out_time"])
+                history = self.get("/attendance/my", self.member).json()
+                self.assertEqual(len(history), index + 1)
+                self.assertEqual({row["employee_id"] for row in history}, {str(employee.id)})
+
     def test_temporary_handover_limits_staff_dates_and_permissions(self):
         employee = self.db.scalar(select(Employee).where(Employee.name == "ID Arrival"))
         employee.email = self.member.email
@@ -254,6 +308,16 @@ class TrafficWorkspaceTests(unittest.TestCase):
             outside_day = self.day - timedelta(days=1)
             self.assertEqual(self.get(f"/traffic/day?day={outside_day}", self.member).status_code, 403)
             self.assertEqual(self.get(f"/traffic/day?day={self.day}", self.member).status_code, 200)
+            week_path = f"/schedules/{employee.id}/week/{self.day}"
+            week = self.get(week_path, self.member).json()
+            self.assertEqual([d["day"] for d in week["days"]], [str(self.day), str(end)])
+            self.assertFalse(week["can_repeat"])
+            self.assertEqual(self.client.put(f"/schedules/{employee.id}/pattern", headers=staff_headers, json={
+                "version": week["version"], "pattern": {"starts_on": str(self.day), "weeks": [["office"] * 7]},
+            }).status_code, 403)
+            self.assertEqual(self.client.patch(week_path, headers=staff_headers, json={
+                "version": week["version"], "days": [{"day": str(end + timedelta(days=1)), "location": "home", "revision": 0}],
+            }).status_code, 403)
             self.assertEqual(self.client.put(
                 f"/traffic/day/{self.day}/employees/{employee.id}", headers=staff_headers,
                 json={"revision": 0, "planned_location": "home"},
@@ -275,6 +339,59 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.assertEqual(revoked.status_code, 204)
         with patch("app.services.traffic.today", return_value=self.day):
             self.assertEqual(self.get(f"/traffic/day?day={self.day}", self.member).status_code, 403)
+
+    def test_offsite_exception_over_a_rotation_and_atomic_conflict(self):
+        employee = self.db.scalar(select(Employee).where(Employee.name == "ID Arrival"))
+        employee.email = self.member.email
+        self.db.commit()
+        week_path = f"/schedules/{employee.id}/week/{self.day}"
+        pattern_path = f"/schedules/{employee.id}/pattern"
+        headers = self.headers(self.operator)
+        before = self.get(week_path, self.operator).json()
+        self.assertTrue(before["can_repeat"])
+        self.assertEqual(self.get(week_path, self.member).status_code, 403)
+        outside = self.db.scalar(select(Employee).where(Employee.name == "Outside Staff"))
+        self.assertEqual(self.get(f"/schedules/{outside.id}/week/{self.day}", self.operator).status_code, 404)
+
+        home = ["remote"] * 5 + ["off"] * 2
+        office = ["office"] * 5 + ["off"] * 2
+        body = {"pattern": {"starts_on": str(self.day), "weeks": [home] + [office] * 4},
+                "version": before["version"]}
+        self.assertEqual(self.client.put(pattern_path, headers=headers, json=body).status_code, 204)
+        self.assertEqual(self.client.put(pattern_path, headers=headers, json=body).status_code, 409)
+        week = self.get(week_path, self.admin).json()
+        monday = {"day": str(self.day), "location": "off_site", "revision": 0}
+        def change(*days):
+            return self.client.patch(week_path, headers=self.headers(self.admin),
+                                     json={"version": week["version"], "days": days})
+        self.assertEqual(change(monday).status_code, 204)
+        tuesday = {**monday, "day": str(self.day + timedelta(days=1))}
+        self.assertEqual(change(tuesday, monday).status_code, 409)
+        self.assertIsNone(self.get(week_path, self.admin).json()["days"][1]["assignment"])
+        self.assertEqual(self.get("/attendance/my/schedule", self.member).json()["assignments"],
+                         {str(self.day): "off_site"})
+        self.assertEqual(self.get(f"/employees/{employee.id}", self.admin).json()["assignments"],
+                         {str(self.day): "off_site"})
+
+        def roster(day):
+            rows = self.get(f"/traffic/day?day={day}", self.operator).json()["employees"]
+            return next(row for row in rows if row["id"] == str(employee.id))
+        self.assertEqual(roster(self.day)["planned"], "Off-site")
+        self.assertEqual(roster(self.day)["repeat_label"], "Every 5 weeks")
+        self.assertEqual(roster(self.day + timedelta(weeks=1))["planned"], "Office")
+        self.assertEqual(roster(self.day + timedelta(weeks=5))["planned"], "Remote")
+        report = build_report(self.db, self.day, self.day, agency_ids=traffic.agency_ids(self.db))
+        self.assertEqual(next(row["planned"] for row in report.locations if row["employee_id"] == str(employee.id)), "Off-site")
+        self.assertEqual(change({**monday, "location": None, "revision": 1}).status_code, 204)
+        self.assertEqual(roster(self.day)["planned"], "Remote")
+        shoot = {**body, "version": week["version"], "pattern": {
+            "starts_on": str(self.day), "weeks": [["off_site"] * 5 + ["off"] * 2, office, office],
+        }}
+        self.assertEqual(self.client.put(pattern_path, headers=headers, json=shoot).status_code, 204)
+        self.assertEqual(roster(self.day + timedelta(weeks=3))["planned"], "Off-site")
+        self.assertEqual(self.client.put(pattern_path, headers=self.headers(self.admin), json={
+            "version": week["version"], "pattern": None,
+        }).status_code, 409)
 
     def test_mapping_and_delivered_report(self):
         self.member.role = "traffic"

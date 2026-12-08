@@ -115,14 +115,14 @@ class AgencyRef(ORMModel):
 
 
 # --- Employees --------------------------------------------------------------
-WorkMode = Literal["office", "remote", "off"]
+WorkMode = Literal["office", "remote", "off_site", "off"]
 
 
-class WorkSchedule(BaseModel):
+class WorkPattern(BaseModel):
     model_config = ConfigDict(extra="forbid")
     pattern: Literal["cycle", "monthly"] = "cycle"
     starts_on: date
-    weeks: list[list[WorkMode]] = Field(min_length=1, max_length=8)
+    weeks: list[list[WorkMode]] = Field(min_length=1, max_length=52)
 
     @model_validator(mode="after")
     def valid_pattern(self):
@@ -141,6 +141,16 @@ class WorkSchedule(BaseModel):
         if any(len(week) != 7 for week in value):
             raise ValueError("Each week must have seven days, Monday through Sunday")
         return value
+
+
+class WorkSchedule(WorkPattern):
+    previous: list[WorkPattern] = Field(default_factory=list)
+
+
+class PersonalSchedule(BaseModel):
+    work_schedule: WorkSchedule | None
+    assignments: dict[date, WorkMode]
+    agency: str | None
 
 
 class EmployeeBase(BaseModel):
@@ -179,6 +189,7 @@ class EmployeeSelfUpdate(BaseModel):
 
 
 class EmployeeOut(ORMModel, EmployeeBase):
+    assignments: dict[date, WorkMode] = Field(default_factory=dict)
     expected_work_mode: WorkMode | None = None
     id: uuid.UUID
     agency: AgencyRef | None = None
@@ -262,6 +273,7 @@ class TrafficCoverage(BaseModel):
 
 class MyProfileOut(ProfileOut):
     traffic_coverage: TrafficCoverage | None = None
+    announcements_enabled: bool = False
 
 
 class TrafficDelegationCreate(TrafficCoverage):
@@ -321,6 +333,11 @@ class AdminNotificationOut(ORMModel):
     created_at: datetime
 
 
+class AnnouncementHistory(BaseModel):
+    sending_enabled: bool
+    announcements: list[AdminNotificationOut]
+
+
 class ProfileRoleUpdate(BaseModel):
     role: Role
 
@@ -338,20 +355,13 @@ class AttendanceQrOut(BaseModel):
 class AttendanceQrSettingsOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    rotation_seconds: int | None = None
+    rotation_seconds: int
     updated_by: str | None = None
     updated_at: datetime | None = None
 
 
 class AttendanceQrSettingsUpdate(BaseModel):
-    rotation_seconds: int | None  # None = manual-only
-
-    @field_validator("rotation_seconds")
-    @classmethod
-    def _check_range(cls, v: int | None) -> int | None:
-        if v is not None and not (1 <= v <= 86400):
-            raise ValueError("rotation_seconds must be between 1 and 86400")
-        return v
+    rotation_seconds: int = Field(strict=True, ge=1, le=86400)
 
 
 # --- Reports ----------------------------------------------------------------
@@ -384,6 +394,37 @@ class EmailReportResult(BaseModel):
 
 
 StaffLocation = Literal["office", "home", "off_site", "client_program", "off"]
+
+
+class ScheduleDay(BaseModel):
+    day: date
+    regular: WorkMode | None
+    assignment: StaffLocation | None
+    detail: str | None
+    revision: int
+
+
+class ScheduleWeek(BaseModel):
+    days: list[ScheduleDay]
+    pattern: WorkPattern | None
+    version: str
+    can_repeat: bool
+
+
+class DayAssignment(BaseModel):
+    day: date
+    location: Literal["office", "home", "off_site", "off"] | None
+    revision: int = Field(ge=0)
+
+
+class WeekChanges(BaseModel):
+    days: list[DayAssignment] = Field(min_length=1, max_length=7)
+    version: str
+
+
+class PatternChange(BaseModel):
+    pattern: WorkPattern | None
+    version: str
 
 
 class StaffWorkDayOut(ORMModel):
@@ -421,6 +462,7 @@ class TrafficEmployee(BaseModel):
     name: str
     agency: str
     planned: str
+    repeat_label: str | None = None
     location: str
     schedule_check: str
     clock_in: datetime | None

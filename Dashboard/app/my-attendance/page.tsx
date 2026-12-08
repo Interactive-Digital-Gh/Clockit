@@ -17,9 +17,9 @@ import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { api } from "@/lib/api"
 import { average, clockOf, dateKey, formatClock, hoursOf, minutesOfDay } from "@/lib/attendance-insights"
-import { plannedMode } from "@/lib/report-locations"
+import { effectiveMode } from "@/lib/report-locations"
 import { cn } from "@/lib/utils"
-import type { AttendanceRecord } from "@/lib/types"
+import type { AttendanceRecord, PersonalSchedule } from "@/lib/types"
 
 type Period = "week" | "month"
 
@@ -43,6 +43,7 @@ function bounds(period: Period, anchor: Date): [Date, Date] {
 }
 
 export default function MyAttendancePage() {
+  const [plan, setPlan] = useState<PersonalSchedule | null>(null)
   const [records, setRecords] = useState<AttendanceRecord[] | null>(null)
   const [period, setPeriod] = useState<Period>("month")
   // Null until someone steps away from the current week or month.
@@ -54,6 +55,7 @@ export default function MyAttendancePage() {
     let cancelled = false
     // The clock starts after mount so the server-rendered page carries no date of its own.
     const first = setTimeout(() => setNow(new Date()), 0)
+    api.mySchedule().then((value) => { if (!cancelled) setPlan(value) }).catch(() => {})
     api.myAttendance(365)
       .then((history) => { if (!cancelled) setRecords(history) })
       .catch(() => { if (!cancelled) setRecords([]) })
@@ -159,7 +161,7 @@ export default function MyAttendancePage() {
               {view.days.map((record) => {
                 const day = parseISO(record.date)
                 const late = record.status === "late"
-                const home = !record.location_verified && plannedMode(record.employee?.work_schedule, record.date) === "remote"
+                const home = !record.location_verified && effectiveMode(plan, record.date) === "remote"
                 const detail = record.clock_out_time
                   ? `Out ${clockOf(record.clock_out_time)} · ${home ? "from home" : span(hoursOf(record))}`
                   : [record.date === todayKey ? "Today" : "No clock-out", home ? "from home" : record.employee?.agency?.name].filter(Boolean).join(" · ")

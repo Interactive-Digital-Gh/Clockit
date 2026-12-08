@@ -5,6 +5,7 @@
 import type { AdminNotification, Agency, AttendanceQrSettings, AttendanceQrToken, AttendanceRecord, Employee, Profile, Role, StaffWorkDay, TrafficCoverage, TrafficDelegation, TrafficEmployee, TrafficReportSummary, WorkSchedule } from "@/lib/types"
 
 import { reportDiagnostic } from "@/lib/client-diagnostics"
+import type { PersonalSchedule, ScheduleWeek, StaffLocation, WorkPattern } from "@/lib/types"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010"
 
@@ -132,6 +133,7 @@ export const api = {
   /** The signed-in user's own attendance (any role). */
   myAttendance: (limit = 60) => apiFetch<AttendanceRecord[]>(`/attendance/my?limit=${limit}`),
   myToday: () => apiFetch<AttendanceRecord | null>("/attendance/my/today"),
+  mySchedule: () => apiFetch<PersonalSchedule>("/attendance/my/schedule", { cache: "no-store" }),
   myClockIn: (body: { qr_token?: string; latitude?: number | null; longitude?: number | null; location_accuracy_m?: number | null } = {}) =>
     apiFetch<AttendanceRecord>("/attendance/my/clock-in", {
       method: "POST",
@@ -145,7 +147,7 @@ export const api = {
   attendanceQr: () => apiFetch<AttendanceQrToken>("/attendance/qr"),
   rotateAttendanceQr: () => apiFetch<AttendanceQrToken>("/attendance/qr/rotate", { method: "POST" }),
   qrSettings: () => apiFetch<AttendanceQrSettings>("/attendance/qr/settings"),
-  updateQrSettings: (rotation_seconds: number | null) =>
+  updateQrSettings: (rotation_seconds: number) =>
     apiFetch<AttendanceQrSettings>("/attendance/qr/settings", {
       method: "PATCH",
       body: JSON.stringify({ rotation_seconds }),
@@ -156,6 +158,12 @@ export const api = {
 
   trafficDay: (day: string) =>
     apiFetch<{ day: string; employees: TrafficEmployee[] }>(`/traffic/day?${new URLSearchParams({ day })}`, { cache: "no-store" }),
+  scheduleWeek: (id: string, week: string, trafficWorkspace: boolean) =>
+    apiFetch<ScheduleWeek>(`/schedules/${id}/week/${week}?traffic_workspace=${trafficWorkspace}`, { cache: "no-store" }),
+  saveScheduleWeek: (id: string, week: string, version: string, days: { day: string; revision: number; location: StaffLocation | null }[], trafficWorkspace: boolean) =>
+    apiFetch<void>(`/schedules/${id}/week/${week}?traffic_workspace=${trafficWorkspace}`, { method: "PATCH", body: JSON.stringify({ version, days }) }),
+  saveWorkPattern: (id: string, version: string, pattern: WorkPattern | null, trafficWorkspace = false) =>
+    apiFetch<void>(`/schedules/${id}/pattern?traffic_workspace=${trafficWorkspace}`, { method: "PUT", body: JSON.stringify({ version, pattern }) }),
   trafficDelegations: () => apiFetch<TrafficDelegation[]>("/traffic/delegations", { cache: "no-store" }),
   delegateTraffic: (body: TrafficCoverage & { staff_email: string }) =>
     apiFetch<TrafficDelegation>("/traffic/delegations", { method: "POST", body: JSON.stringify(body) }),
@@ -190,6 +198,7 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ password }),
     }),
+  employee: (id: string) => apiFetch<Employee>(`/employees/${id}`, { cache: "no-store" }),
   updateEmployee: (id: string, body: { agency_id?: string | null; work_schedule?: WorkSchedule | null }) =>
     apiFetch<Employee>(`/employees/${id}`, {
       method: "PATCH",
@@ -270,7 +279,7 @@ export const api = {
       body: JSON.stringify({ role }),
     }),
 
-  notifications: () => apiFetch<AdminNotification[]>("/notifications"),
+  announcementHistory: () => apiFetch<AdminNotification[]>("/notifications", { cache: "no-store" }),
   sendNotification: (body: { title: string; body: string; scheduled_for?: string | null }) =>
     apiFetch<AdminNotification>("/notifications", {
       method: "POST",

@@ -21,6 +21,7 @@ from ..services.agency_logos import logo_response
 from ..services.attendance import today
 from ..services.report_email import build_report, render_csv, render_pdf
 from ..services.report_locations import location_check, planned_location, recorded_location, work_days_in_range
+from ..services.work_schedule import pattern_on
 
 router = APIRouter(prefix="/traffic", tags=["traffic"])
 
@@ -158,9 +159,15 @@ def traffic_day(day: date, response: Response, access: TrafficAccess = Depends(c
         mode, planned = planned_location(employee, day, work_day)
         actual = recorded_location(record)
         reconciled = work_day.reconciled_location if work_day else None
+        pattern = pattern_on(employee.work_schedule, day)
+        repeat_label = None
+        if pattern:
+            count = len(pattern["weeks"])
+            repeat_label = ("Monthly" if pattern.get("pattern") == "monthly" else
+                            "Weekly" if count == 1 else f"Every {count} weeks")
         rows.append(TrafficEmployee(
             id=employee.id, name=employee.name, agency=employee.agency.name,
-            planned=planned,
+            planned=planned, repeat_label=repeat_label,
             location=actual,
             schedule_check=location_check(mode, actual, day, reconciled=reconciled),
             clock_in=record.clock_in_time if record else None,

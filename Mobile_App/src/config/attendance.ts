@@ -5,7 +5,7 @@ export const SHIFT = {
 };
 
 // The attendance QR token is no longer a baked-in constant — it rotates
-// (admin-set interval or manual) and is fetched live from the server, cached
+// at the configured interval and is fetched live from the server, cached
 // via fetchAttendanceQrToken() in services/attendanceService.ts.
 
 /** True if a clock-in at `clockInIso` is past the shift start + grace period. */

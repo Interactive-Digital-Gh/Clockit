@@ -12,11 +12,11 @@ import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { InitialsAvatar } from "@/components/ui/section-card"
 import { api, ApiError } from "@/lib/api"
 import { SHIFT_START_LABEL, SHIFT_START_MINUTES, dateKey } from "@/lib/attendance-insights"
-import { plannedMode } from "@/lib/report-locations"
+import { effectiveMode } from "@/lib/report-locations"
 import { cn } from "@/lib/utils"
 import { getLocation } from "@/lib/geolocation"
 import { useProfile } from "@/hooks/use-profile"
-import type { AttendanceRecord, WorkSchedule } from "@/lib/types"
+import type { AttendanceRecord, PersonalSchedule } from "@/lib/types"
 
 import { reportDiagnostic } from "@/lib/client-diagnostics"
 
@@ -120,20 +120,19 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
   const [status, setStatus] = useState<Status>("loading")
   const [today, setToday] = useState<AttendanceRecord | null>(null)
   const [now, setNow] = useState<Date | null>(null)
-  const [schedule, setSchedule] = useState<WorkSchedule | null>(null)
+  const [plan, setPlan] = useState<PersonalSchedule | null>(null)
 
   useEffect(() => {
     let cancelled = false
 
     async function run() {
-      // The schedule rides along on the person's own records; the latest one will do.
-      const [todayRecord, latest] = await Promise.all([
+      const [todayRecord, personalPlan] = await Promise.all([
         api.myToday().catch(() => null),
-        api.myAttendance(1).catch(() => []),
+        api.mySchedule().catch(() => null),
       ])
       if (cancelled) return
       setToday(todayRecord)
-      setSchedule((todayRecord ?? latest[0])?.employee?.work_schedule ?? null)
+      setPlan(personalPlan)
       if (todayRecord && !todayRecord.clock_out_time) {
         setStatus("already-in")
         return
@@ -193,7 +192,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
   const handleClockIn = useCallback(async (returnTo: Status) => {
     setStatus("clocking-in")
     try {
-      const location = t ? {} : await getLocation()
+      const location = t || effectiveMode(plan, dateKey(new Date())) === "remote" ? {} : await getLocation()
       const record = await api.myClockIn({ ...location, ...(t ? { qr_token: `${window.location.origin}/scan?t=${encodeURIComponent(t)}` } : {}) })
       setToday(record)
       setStatus("done")
@@ -201,7 +200,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
       toast.error(error instanceof ApiError ? error.message : "Could not clock in — try again.")
       setStatus(error instanceof ApiError && error.status === 409 && t ? "expired" : returnTo)
     }
-  }, [t])
+  }, [t, plan])
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] ?? ""
   const agency = today?.employee?.agency?.name
@@ -210,7 +209,9 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
   const lateBy = minuteOfDay - SHIFT_START_MINUTES
   const lateNow = !returning && lateBy > 0
   // A scheduled home day, opened without a front-desk code. Scanning the code at the office is an office day.
-  const fromHome = !t && !!now && plannedMode(schedule, dateKey(now)) === "remote"
+  const mode = !t && now ? effectiveMode(plan, dateKey(now)) : undefined
+  const fromHome = mode === "remote"
+  const offsite = mode === "off_site"
   const worked = today && now ? duration(minutesWorked(today, now)) : "—"
 
   let dial: ReactNode
@@ -235,6 +236,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
     action = (
       <ReportIssueDialog
         source="Dashboard"
+        initialCategory="missed_scan"
         trigger={
           <button type="button" className={cn(actionButton, "border border-line-strong bg-white text-ink hover:bg-canvas")}>
             Contact HR
@@ -266,7 +268,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
     const late = today.status === "late"
     dial = (
       <ClockDial progress={new Date(at).getMinutes() / 60} tone={late ? "warning" : "brand"}>
-        <DialTime top="Clocked in at" value={clock(at)} bottom={[fromHome ? "From home" : agency, late ? "late" : "on time"].filter(Boolean).join(" · ")} />
+        <DialTime top="Clocked in at" value={clock(at)} bottom={[fromHome ? "From home" : offsite ? "Offsite work" : agency, late ? "late" : "on time"].filter(Boolean).join(" · ")} />
       </ClockDial>
     )
     title = "You’re clocked in"
@@ -301,7 +303,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
     dial = (
       <ClockDial progress={now ? now.getMinutes() / 60 : 0} tone={lateNow ? "warning" : "brand"}>
         <DialTime
-          top={t ? "Front desk code" : fromHome ? "Working from home" : "Using your location"}
+          top={t ? "Front desk code" : fromHome ? "Working from home" : offsite ? "Offsite work" : "Using your location"}
           value={now ? clock(now) : "––:––"}
           bottom={now ? format(now, "EEEE, d MMMM") : " "}
         />

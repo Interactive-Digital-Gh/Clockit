@@ -5,11 +5,11 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..database import get_db
 from ..deps import get_current_employee, require_roles
-from ..models import ADMIN_ROLES, VIEW_ALL_ROLES, Employee
+from ..models import ADMIN_ROLES, USER_MANAGER_ROLES, VIEW_ALL_ROLES, Employee, StaffWorkDay
 from ..schemas import (
     EmployeeCreate,
     EmployeeOut,
@@ -18,6 +18,7 @@ from ..schemas import (
     EmployeeUpdate,
 )
 from ..security import hash_password
+from ..services.work_schedule import with_pattern
 
 router = APIRouter(prefix="/employees", tags=["employees"])
 
@@ -57,7 +58,10 @@ def list_employees(
     agency_id: uuid.UUID | None = None,
     is_active: bool | None = None,
 ):
-    stmt = select(Employee).options(joinedload(Employee.agency)).order_by(Employee.name)
+    stmt = select(Employee).options(
+        joinedload(Employee.agency),
+        selectinload(Employee.planned_days).load_only(StaffWorkDay.day, StaffWorkDay.planned_location),
+    ).order_by(Employee.name)
     if search:
         like = f"%{search}%"
         stmt = stmt.where(
@@ -86,7 +90,7 @@ def create_employee(
 ):
     values = body.model_dump()
     if body.work_schedule is not None:
-        values["work_schedule"] = body.work_schedule.model_dump(mode="json")
+        values["work_schedule"] = body.work_schedule.model_dump(mode="json", exclude={"previous"})
     emp = Employee(**values)
     db.add(emp)
     db.commit()
@@ -101,13 +105,13 @@ def update_employee(
     db: Session = Depends(get_db),
     _=Depends(require_roles(*ADMIN_ROLES)),
 ):
-    # Serialize changes to the login email with password provisioning.
-    emp = db.get(Employee, employee_id, with_for_update="email" in body.model_fields_set)
+    emp = db.get(Employee, employee_id, with_for_update=bool({"email", "work_schedule"} & body.model_fields_set))
     if not emp:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
     values = body.model_dump(exclude_unset=True)
     if body.work_schedule is not None:
-        values["work_schedule"] = body.work_schedule.model_dump(mode="json")
+        pattern = body.work_schedule.model_dump(mode="json", exclude={"previous"})
+        values["work_schedule"] = with_pattern(emp.work_schedule, pattern)
     if "email" in values:
         current_email = (emp.email or "").strip().lower()
         new_email = (values["email"] or "").strip().lower()
@@ -125,7 +129,7 @@ def set_employee_password(
     employee_id: uuid.UUID,
     body: EmployeePasswordUpdate,
     db: Session = Depends(get_db),
-    _=Depends(require_roles(*ADMIN_ROLES)),
+    _=Depends(require_roles(*USER_MANAGER_ROLES)),
 ):
     password = body.password.get_secret_value()
     if not 8 <= len(password) <= 256:

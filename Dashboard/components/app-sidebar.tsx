@@ -10,6 +10,7 @@ import {
   Clock,
   Home,
   LayoutGrid,
+  LockKeyhole,
   LogOut,
   type LucideIcon,
   MapPin,
@@ -53,6 +54,7 @@ interface NavItem {
   href: string
   label: string
   icon: LucideIcon
+  comingSoon?: boolean
 }
 
 const navRow =
@@ -73,31 +75,30 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { setOpenMobile } = useSidebar()
   const { profile } = useProfile()
 
-  const navGroups = React.useMemo<NavItem[][]>(() => {
+  const navGroups = React.useMemo(() => {
     if (!profile) return []
     const isAdmin = ADMIN_ROLES.includes(profile.role)
     const canViewAll = VIEW_ALL_ROLES.includes(profile.role)
     const canViewTraffic = profile.role === "traffic" || !!profile.traffic_coverage
 
+    const personal: NavItem[] = [
+      { href: "/dashboard/today", label: "My day", icon: Home },
+      { href: "/dashboard/me", label: "My attendance", icon: Clock },
+    ]
     const main: NavItem[] = []
     if (isAdmin) main.push({ href: "/dashboard", label: "Overview", icon: LayoutGrid })
-    else if (profile.role === "front_desk" || profile.role === "employee") main.push({ href: "/dashboard", label: "Today", icon: Home })
+    else if (profile.role === "front_desk") main.push({ href: "/dashboard", label: "Front desk", icon: LayoutGrid })
     if (canViewAll) main.push({ href: "/dashboard/attendance", label: "Attendance", icon: Calendar })
     if (canViewTraffic) {
-      // Staff covering Traffic keep their own "Today"; the Traffic manager's home is this one.
-      main.push(profile.role === "traffic"
-        ? { href: "/dashboard/traffic", label: "Today", icon: Home }
-        : { href: "/dashboard/traffic", label: "Traffic", icon: Route })
-      main.push({ href: "/dashboard/traffic/schedules", label: "WFH schedules", icon: CalendarDays })
+      main.push({ href: "/dashboard/traffic", label: "Traffic", icon: Route })
+      main.push({ href: "/dashboard/traffic/schedules", label: "Work schedules", icon: CalendarDays })
     }
     if (canViewAll || canViewTraffic) main.push({ href: "/dashboard/reports", label: "Reports", icon: BarChart3 })
-    // Everyone keeps their own attendance, whatever else they can see.
-    main.push({ href: "/dashboard/me", label: "My attendance", icon: Clock })
 
     const management: NavItem[] = []
     if (isAdmin) {
       management.push({ href: "/dashboard/employees", label: "Employees", icon: UsersRound })
-      management.push({ href: "/dashboard/notifications", label: "Announcements", icon: Megaphone })
+      management.push({ href: "/dashboard/notifications", label: "Announcements", icon: Megaphone, comingSoon: profile.announcements_enabled !== true })
       if (profile.role !== "hr") management.push({ href: "/dashboard/qr-code", label: "QR codes", icon: QrCode })
       management.push({ href: "/dashboard/agencies", label: "Agencies", icon: MapPin })
     }
@@ -105,7 +106,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       management.push({ href: "/dashboard/users", label: "Users and roles", icon: ShieldCheck })
     }
 
-    return [main, management].filter((group) => group.length > 0)
+    return [
+      { label: "Personal", items: personal },
+      { label: "Workspace", items: main },
+      { label: "Management", items: management },
+    ].filter((group) => group.items.length > 0)
   }, [profile])
 
   const handleLogout = () => {
@@ -125,11 +130,24 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       </SidebarHeader>
 
       <SidebarContent className="gap-6 px-6 pt-[52px]">
-        {navGroups.map((group, index) => (
-          <nav key={index} aria-label={index === 0 ? "Main" : "Management"}>
+        {navGroups.map((group) => (
+          <nav key={group.label} aria-label={group.label}>
             <ul className="flex flex-col gap-1">
-              {group.map((item) => {
+              {group.items.map((item) => {
                 const isActive = pathname === item.href
+                if (item.comingSoon) return (
+                  <li key={item.href}>
+                    <button type="button" disabled aria-current={isActive ? "page" : undefined}
+                      className={cn("flex h-12 w-full cursor-not-allowed items-center gap-3 rounded-[14px] px-[18px] text-left text-ink-tertiary", isActive && "bg-canvas")}>
+                      <item.icon aria-hidden="true" className="size-5 shrink-0" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-base leading-5">{item.label}</span>
+                        <span className="block text-xs leading-4">Coming soon</span>
+                      </span>
+                      <LockKeyhole aria-hidden="true" className="size-3.5 shrink-0" />
+                    </button>
+                  </li>
+                )
                 return (
                   <li key={item.href} className="relative">
                     {isActive && (

@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import Link from "next/link"
 import {
   addDays,
   addMonths,
@@ -13,7 +14,7 @@ import {
   startOfWeek,
   subMonths,
 } from "date-fns"
-import { Calendar, Check, Clock, Loader2, LogIn, LogOut, Timer, type LucideIcon } from "lucide-react"
+import { Calendar, Check, Clock, Loader2, LogIn, LogOut, QrCode, Timer, type LucideIcon } from "lucide-react"
 
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { placeOf } from "@/components/staff-today-view"
@@ -58,7 +59,7 @@ function Stat({ icon, title, value, note }: { icon: LucideIcon; title: string; v
 
 export default function MyAttendancePage() {
   const { profile } = useProfile()
-  const { records, today, isLoading, working, now, clockIn, clockOut, schedule } = useMyAttendance(365)
+  const { records, today, isLoading, working, now, clockIn, clockOut, plan, modeToday } = useMyAttendance(365)
   // Null until someone steps away from the current month.
   const [picked, setPicked] = useState<Date | null>(null)
   const [lateOnly, setLateOnly] = useState(false)
@@ -102,21 +103,25 @@ export default function MyAttendancePage() {
         title="My attendance"
         description={`Your own clock-ins${firstName ? `, ${firstName}` : ""}. Everyone in Clockit sees this page.`}
       >
-        {/* Staff clock in and out from Today; everyone else keeps the button here. */}
-        {profile && profile.role !== "employee" && (
+        {profile && (!isIn && modeToday === "office" ? (
+          <Link href="/dashboard/today" className={headerButton}>
+            <QrCode aria-hidden="true" />Clock in at reception
+          </Link>
+        ) : (
           <button
             type="button"
             className={headerButton}
-            disabled={isLoading || working}
-            onClick={() => (isIn ? clockOut() : clockIn())}
+            disabled={isLoading || !now || working}
+            onClick={isIn ? clockOut : clockIn}
           >
             {working ? <Loader2 aria-hidden="true" className="animate-spin" /> : isIn ? <LogOut aria-hidden="true" /> : <LogIn aria-hidden="true" />}
-            {isIn ? "Clock out" : today ? "Clock in again" : "Clock in"}
+            {isIn ? "Clock out" : today ? "Clock in again" : modeToday === "remote" ? "Clock in from home" : "Clock in"}
           </button>
-        )}
+        ))}
         {profile && (
           <ReportIssueDialog
             source="Dashboard"
+            initialCategory="time_correction"
             trigger={
               <button type="button" className={headerButton}>
                 <Clock aria-hidden="true" />
@@ -211,7 +216,7 @@ export default function MyAttendancePage() {
               </thead>
               <tbody>
                 {rows.map((record) => {
-                  const place = placeOf(record, schedule)
+                  const place = placeOf(record, plan)
                   const agency = record.employee?.agency?.name
                   const where = place === "Home" ? "Worked from home" : place === "Office" ? (agency ? `At ${agency}` : "At the office") : "Off-site"
                   return (

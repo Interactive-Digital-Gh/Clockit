@@ -1,7 +1,7 @@
 # Clockit API (FastAPI)
 
 The single source of truth for the Clockit **mobile app** (employee clock-in)
-and **dashboard** (admin). Only this service talks to Postgres — the clients
+and **dashboard** (personal attendance and role-specific workspaces). Only this service talks to Postgres — the clients
 talk only to this API. Replaces the previous direct-to-Supabase setup (Supabase
 Auth + auto REST + RLS are all reimplemented here)...
 
@@ -10,7 +10,7 @@ Auth + auto REST + RLS are all reimplemented here)...
 - **PostgreSQL 16** (self-hosted)
 - **SQLAlchemy 2.0** ORM + **Alembic** migrations
 - **Google ID-token** verification → app-issued **JWT** (access + refresh)
-- Role-based authz (`super_admin`, `it`, `hr`, `front_desk`)
+- Dashboard roles include `employee`, `front_desk`, `traffic`, `hr`, `it`, and `super_admin`.
 
 ## Layout
 ```
@@ -75,12 +75,16 @@ Both clients sign in with Google on-device, then send the Google **ID token** he
 | Dashboard | `POST /auth/google/admin`    | Links/creates a `profile` (role), returns tokens   |
 
 Response: `{ access_token, refresh_token }`. Send `Authorization: Bearer <access_token>`
-on every call. Refresh via `POST /auth/refresh`. The **first** admin to sign in
-becomes `super_admin`; everyone else starts as `front_desk` and must be promoted
-on the Users page (`PATCH /profiles/{id}/role`, requires super_admin/it).
+on every call. Refresh via `POST /auth/refresh`. The first dashboard profile becomes
+`super_admin`. Subsequent profiles start as `employee`. Every role can clock in,
+clock out, and view its own schedule and attendance history. Assigning a role on the
+Users page adds that role’s workspace permissions to the same account.
 
 ## Key endpoints
 - `GET  /health`
+- Personal attendance for every dashboard role uses `GET /attendance/my/schedule`,
+  `GET /attendance/my/today`, `GET /attendance/my`, `POST /attendance/my/clock-in`,
+  and `POST /attendance/my/clock-out`.
 - Employee (mobile): `GET /attendance/me/today`, `GET /attendance/me/history`,
   `POST /attendance/clock-in` (body `{ local_ip }`, validated vs. agency subnets),
   `POST /attendance/clock-out`
