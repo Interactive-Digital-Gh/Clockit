@@ -1,11 +1,11 @@
 "use client"
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
-import Image from "next/image"
 import { format } from "date-fns"
 import { Check, Maximize, Minimize, QrCode, ScanLine, type LucideIcon } from "lucide-react"
 
 import { StyledQrCode } from "@/components/qr-code-display"
+import { ClockitLogo } from "@/components/clockit-logo"
 import { api } from "@/lib/api"
 import type { AttendanceQrToken } from "@/lib/types"
 
@@ -170,10 +170,7 @@ export default function KioskQrCodePage() {
       </div>
 
       <section className={styles.stage} aria-label="Clock-in code">
-        <div className={`font-heading ${styles.stageBrand}`}>
-          <Image src="/clockit-mark.png" alt="" width={45} height={45} className={styles.stageMark} />
-          Clockit
-        </div>
+        <ClockitLogo className={`${styles.stageBrand} text-white`} />
         <p className={styles.live} data-state={state} role="status">
           <span className={styles.liveDot} aria-hidden="true" />
           {state === "live" ? "Live" : qr ? "Reconnecting" : stale ? "Connecting" : "Loading"}

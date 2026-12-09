@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useState, type ReactNode } from "react"
-import Image from "next/image"
+import { ClockitLogo } from "@/components/clockit-logo"
 import { Clock, Loader2, Megaphone, Smartphone, TriangleAlert, User } from "lucide-react"
 import { toast } from "sonner"
 
@@ -283,10 +283,7 @@ function AnnouncementComposer({ enabled, children, onCreated }: {
           <SectionHeader icon={User} title="Preview" />
           <div className="relative mx-auto mt-7 h-[380px] w-[248px] max-w-full overflow-hidden rounded-[30px] border border-line bg-canvas shadow-[0_16px_32px_-10px_rgba(33,75,146,0.12)]">
             <div aria-hidden="true" className="absolute -top-[131px] -left-[61px] h-[200px] w-[360px] rounded-full bg-brand-200/60 blur-[40px]" />
-            <div className="relative flex items-center gap-[5.5px] px-[15px] pt-[21px]">
-              <Image src="/clockit-mark.png" alt="" width={18} height={18} />
-              <span className="font-heading text-[11px] leading-[15px] font-semibold tracking-[-0.11px] text-ink">Clockit</span>
-            </div>
+            <ClockitLogo className="relative flex px-[15px] pt-[21px] text-sm" />
             <div className="relative mx-[15px] mt-[26px] min-h-[212px] rounded-[18px] bg-card p-3.5 shadow-[0_8px_20px_-6px_rgba(33,75,146,0.1)]">
               <div className="flex items-center gap-2">
                 <span className="flex size-8 items-center justify-center rounded-[10px] bg-brand-subtle">

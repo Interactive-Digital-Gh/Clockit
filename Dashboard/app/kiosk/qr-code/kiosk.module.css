@@ -198,17 +198,10 @@
 
 .stageBrand {
   position: absolute;
-  top: calc(var(--u) * 44);
+  top: calc(var(--u) * 66 - 0.8em);
   left: calc(var(--u) * 48);
-  display: flex;
-  align-items: center;
-  gap: calc(var(--u) * 14);
-  font-size: calc(var(--u) * 28);
-  line-height: 1.4;
-  font-weight: 600;
-  letter-spacing: calc(var(--u) * -0.28);
+  font-size: max(16px, calc(var(--u) * 28));
 }
-.stageMark { width: calc(var(--u) * 44.8); height: calc(var(--u) * 44.8); object-fit: contain; }
 
 .live {
   position: absolute;
@@ -296,7 +289,6 @@
     margin-top: calc(var(--u) * 374);
   }
   .screen[data-site="false"] .stage { margin-top: calc(var(--u) * 276); }
-  .stageBrand { display: none; }
   .qr { width: calc(var(--u) * 520); }
   .steps {
     grid-row: 3;

@@ -1,4 +1,4 @@
-import { ClockitLogo } from "@/components/app-sidebar"
+import { ClockitLogo } from "@/components/clockit-logo"
 import { LoginBrandPanel } from "@/components/login-brand-panel"
 import { LoginForm } from "@/components/login-form"
 

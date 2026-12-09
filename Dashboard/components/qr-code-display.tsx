@@ -34,7 +34,7 @@ function buildQrCode(value: string, size: number, variant: QrVariant = "brand") 
     cornersSquareOptions: { type: "extra-rounded", color: "#141416" },
     cornersDotOptions: { type: "dot", color: "#141416" },
     backgroundOptions: { color: "#ffffff" },
-    image: "/logo.png",
+    image: "/clockit-mark.png",
   })
 }
 

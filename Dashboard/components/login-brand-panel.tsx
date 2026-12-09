@@ -1,10 +1,10 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import Image from "next/image"
 import { format } from "date-fns"
 
 import { ClockDial } from "@/components/clock-dial"
+import { ClockitLogo } from "@/components/clockit-logo"
 
 /** The blue panel beside the desktop sign-in form, with the time running on its dial. */
 export function LoginBrandPanel({ className }: { className?: string }) {
@@ -24,10 +24,7 @@ export function LoginBrandPanel({ className }: { className?: string }) {
   return (
     <aside className={className}>
       <div className="surface-ink relative flex h-full min-h-[640px] flex-col overflow-hidden rounded-[32px] p-12 text-white">
-        <p className="flex items-center gap-3 font-heading text-[26px] leading-9 font-semibold tracking-[-0.26px]">
-          <Image src="/clockit-mark.png" alt="" width={42} height={42} className="size-[42px] object-contain" priority />
-          Clockit
-        </p>
+        <ClockitLogo className="text-[26px] text-white" />
         <div className="flex flex-1 items-center justify-center py-10">
           <ClockDial inverse progress={now ? now.getMinutes() / 60 : 0} className="size-[min(500px,46vh)]">
             <p className="m-auto text-[clamp(64px,13vh,120px)] leading-none font-extralight tracking-[-0.03em] whitespace-nowrap">

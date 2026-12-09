@@ -6,7 +6,7 @@ import { format } from "date-fns"
 import { Calendar, Check, ChevronRight } from "lucide-react"
 import { toast } from "sonner"
 
-import { ClockitLogo } from "@/components/app-sidebar"
+import { ClockitLogo } from "@/components/clockit-logo"
 import { ClockDial } from "@/components/clock-dial"
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { InitialsAvatar } from "@/components/ui/section-card"

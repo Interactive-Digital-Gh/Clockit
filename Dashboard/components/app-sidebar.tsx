@@ -22,7 +22,7 @@ import {
 } from "lucide-react"
 import { usePathname, useRouter } from "next/navigation"
 import Link from "next/link"
-import Image from "next/image"
+import { ClockitLogo } from "@/components/clockit-logo"
 
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, useSidebar } from "@/components/ui/sidebar"
 import {
@@ -59,15 +59,6 @@ interface NavItem {
 
 const navRow =
   "flex h-12 w-full items-center gap-3 rounded-[14px] px-[18px] text-left text-base leading-6 text-ink-secondary transition-colors outline-none hover:bg-canvas hover:text-ink focus-visible:ring-3 focus-visible:ring-ring/40 [&>svg]:size-5 [&>svg]:shrink-0 [&>svg]:text-ink-tertiary"
-
-export function ClockitLogo({ className }: { className?: string }) {
-  return (
-    <span className={cn("flex items-center gap-2.5", className)}>
-      <Image src="/clockit-mark.png" alt="" width={32} height={32} className="size-8 object-contain" priority />
-      <span className="font-heading text-xl leading-7 font-semibold tracking-[-0.2px] text-ink">Clockit</span>
-    </span>
-  )
-}
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const pathname = usePathname()
@@ -125,7 +116,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     <Sidebar collapsible="offcanvas" variant="sidebar" style={{ borderRightWidth: 0 }} {...props}>
       <SidebarHeader className="px-8 pt-9 pb-0">
         <Link href="/dashboard" onClick={() => setOpenMobile(false)} className="w-fit rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/40">
-          <ClockitLogo />
+          <ClockitLogo className="dark:text-white" />
         </Link>
       </SidebarHeader>
 

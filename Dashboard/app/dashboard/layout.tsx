@@ -1,5 +1,6 @@
 import type React from "react"
-import { AppSidebar, ClockitLogo } from "@/components/app-sidebar"
+import { AppSidebar } from "@/components/app-sidebar"
+import { ClockitLogo } from "@/components/clockit-logo"
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { NetworkSetupBanner } from "@/components/network-setup-banner"
 
@@ -14,7 +15,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {/* The sidebar is a drawer below md, so this bar only exists to open it. */}
         <header className="flex h-14 shrink-0 items-center gap-3 px-4 md:hidden">
           <SidebarTrigger />
-          <ClockitLogo />
+          <ClockitLogo className="dark:text-white" />
         </header>
         <main className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto border-line bg-canvas shadow-[0_6px_24px_-8px_rgba(33,75,146,0.04)] max-md:border-t md:rounded-3xl md:border">
           <div className="flex min-h-full flex-col gap-5 bg-[url(/panel-wash.svg)] bg-[length:100%_1093px] bg-no-repeat px-4 pt-5 pb-8 md:px-[31px] md:pt-[27px]">
