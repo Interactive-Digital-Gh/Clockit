@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
+import { ActivityIndicator, Alert, Image, View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet } from 'react-native';
 import { HugeiconsIcon } from '@hugeicons/react-native';
 import { ArrowLeft01Icon, ArrowUp01Icon, ArrowDown01Icon, Mail01Icon } from '@hugeicons/core-free-icons';
 import { StatusBar } from 'expo-status-bar';
@@ -208,7 +208,10 @@ export default function HelpSupportScreen() {
         </View>
 
         <View style={styles.versionBlock}>
-          <Text style={styles.versionLabel}>Clockit</Text>
+          <View style={styles.versionBrand}>
+            <Image source={require('../../assets/clockit-mark.png')} style={styles.versionMark} resizeMode="contain" accessible={false} />
+            <Text style={styles.versionLabel}>Clockit</Text>
+          </View>
           <Text style={styles.versionNumber}>Version {APP_VERSION}</Text>
           <Text style={styles.versionSub}>Interactive Digital · Internal</Text>
         </View>
@@ -260,6 +263,8 @@ const styles = StyleSheet.create({
   issueSubmitDisabled: { opacity: 0.5 },
   issueSubmitLabel: { color: '#fff', fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14 },
   versionBlock: { alignItems: 'center', paddingVertical: 24, gap: 4 },
+  versionBrand: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  versionMark: { width: 24, height: 24 },
   versionLabel: { fontSize: 14, fontFamily: 'PlusJakartaSans_700Bold', color: COLORS.dark },
   versionNumber: { fontSize: 13, fontFamily: 'JetBrainsMono_400Regular', color: COLORS.muted },
   versionSub: { fontSize: 12, fontFamily: 'PlusJakartaSans_400Regular', color: '#C4CAD9' },

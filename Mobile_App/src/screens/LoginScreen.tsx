@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
   ScrollView, KeyboardAvoidingView, Platform, Dimensions,
-  ActivityIndicator, Alert, TextInput
+  ActivityIndicator, Alert, Image, TextInput
 } from 'react-native';
 import Svg, { Line } from 'react-native-svg';
 import { StatusBar } from 'expo-status-bar';
@@ -119,11 +119,7 @@ export default function LoginScreen() {
         bounces={false}
       >
         <View style={styles.header}>
-          <View style={styles.logoContainer}>
-            <View style={styles.logoOuter}>
-              <View style={styles.logoInner} />
-            </View>
-          </View>
+          <Image source={require('../../assets/clockit-mark.png')} style={styles.logo} resizeMode="contain" accessibilityLabel="Clockit" accessible />
           
           <Text style={styles.headline}>Welcome back,{'\n'}let's clock in.</Text>
           <Text style={styles.subtitle}>NINANI GROUP</Text>
@@ -219,20 +215,7 @@ const styles = StyleSheet.create({
   
   /* Header */
   header: { marginBottom: 40 },
-  logoContainer: { marginBottom: 20 },
-  logoOuter: {
-    width: 44, height: 44,
-    borderRadius: 22,
-    borderWidth: 2,
-    borderColor: '#C71F3B',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoInner: {
-    width: 12, height: 12,
-    borderRadius: 6,
-    backgroundColor: '#C71F3B',
-  },
+  logo: { width: 44, height: 44, marginBottom: 20 },
   headline: {
     fontSize: 38,
     fontFamily: 'PlusJakartaSans_800ExtraBold',
