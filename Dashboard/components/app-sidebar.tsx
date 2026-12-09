@@ -204,7 +204,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           <DropdownMenuContent className="min-w-[232px] shadow-lg" side="top" align="start" sideOffset={8}>
             <DropdownMenuGroup>
               <DropdownMenuLabel className="px-2 py-1.5 text-xs font-normal text-muted-foreground">
-                {profile?.email ?? "Account"} · {roleLabel}
+                <span className="block wrap-anywhere">{profile?.email ?? "Account"}</span>
+                <span className="block">{roleLabel}</span>
               </DropdownMenuLabel>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
