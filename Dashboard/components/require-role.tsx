@@ -1,6 +1,7 @@
 "use client"
 
 import { ShieldAlert } from "lucide-react"
+import { ProfileLoadError } from "@/components/profile-load-error"
 import { useProfile } from "@/hooks/use-profile"
 import type { Profile, Role } from "@/lib/types"
 
@@ -9,9 +10,10 @@ export function RequireRole({ allowed, allow, children }: {
   allow?: (profile: Profile) => boolean
   children: React.ReactNode | ((profile: Profile) => React.ReactNode)
 }) {
-  const { profile, isLoading } = useProfile()
+  const { profile, isLoading, failed, retry } = useProfile()
 
   if (isLoading) return null
+  if (failed) return <ProfileLoadError onRetry={retry} />
 
   if (!profile || (!allowed.includes(profile.role) && !allow?.(profile))) {
     return (
