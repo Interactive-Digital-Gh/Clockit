@@ -246,11 +246,15 @@
   position: relative;
   z-index: 1;
   max-width: 80%;
-  font-size: calc(var(--u) * 30);
+  font-size: max(14px, calc(var(--u) * 30));
   line-height: 1.27;
   font-weight: 500;
   text-align: center;
   color: rgb(255 255 255 / 90%);
+}
+.caption[role="timer"] {
+  font-variant-numeric: tabular-nums;
+  color: white;
 }
 
 /* Match orientation, not physical pixels: Android scales the CSS viewport. */
@@ -287,6 +291,7 @@
     grid-row: 2;
     width: 100%;
     margin-top: calc(var(--u) * 374);
+    padding-top: 1rem;
   }
   .screen[data-site="false"] .stage { margin-top: calc(var(--u) * 276); }
   .qr { width: calc(var(--u) * 520); }

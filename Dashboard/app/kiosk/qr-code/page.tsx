@@ -7,8 +7,6 @@ import { Check, Maximize, Minimize, QrCode, ScanLine, type LucideIcon } from "lu
 import { StyledQrCode } from "@/components/qr-code-display"
 import { ClockitLogo } from "@/components/clockit-logo"
 import { api } from "@/lib/api"
-import type { AttendanceQrToken } from "@/lib/types"
-
 import { watchQr } from "@/lib/qr-refresh"
 
 import styles from "./kiosk.module.css"
@@ -43,6 +41,16 @@ function getFullscreenState() {
 const subscribeToNothing = () => () => {}
 const getQuery = () => window.location.search
 
+function formatCountdown(seconds: number) {
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds / 60) % 60
+  const parts = []
+  if (hours > 0) parts.push(`${hours}h`)
+  if (hours > 0 || minutes > 0) parts.push(`${minutes}m`)
+  parts.push(`${seconds % 60}s`)
+  return parts.join(" ")
+}
+
 /** Public, login-free front-desk display. No dashboard chrome — this route is
  * outside the auth gate (see Dashboard/proxy.ts) so a kiosk screen can show
  * it without ever signing in. Polls the token and swaps it in place whenever
@@ -51,7 +59,7 @@ const getQuery = () => window.location.search
  * The screen has no account, so it cannot know where it stands: name the
  * place in the address, e.g. /kiosk/qr-code?site=Accra%20HQ&desk=Reception. */
 export default function KioskQrCodePage() {
-  const [qr, setQr] = useState<AttendanceQrToken | null>(null)
+  const [qr, setQr] = useState<{ token: string; expiresAt: number | null } | null>(null)
   const [misses, setMisses] = useState(0)
   const [now, setNow] = useState<Date | null>(null)
   const [fullscreenError, setFullscreenError] = useState(false)
@@ -61,7 +69,13 @@ export default function KioskQrCodePage() {
   const missesRef = useRef(0)
 
   useEffect(() => watchQr(api.qrDisplay, (data) => {
-    setQr(data)
+    const receivedAt = new Date()
+    const seconds = data.expires_in_seconds
+    const expiresAt = typeof seconds === "number" && Number.isFinite(seconds)
+      ? receivedAt.getTime() + Math.ceil(seconds * 1000)
+      : null
+    setQr({ token: data.token, expiresAt })
+    setNow(receivedAt)
     missesRef.current = 0
     setMisses(0)
   }, () => {
@@ -77,16 +91,18 @@ export default function KioskQrCodePage() {
     return () => clearInterval(id)
   }, [])
 
-  // The clock starts after mount so the server-rendered page carries no time of its own.
+  const expiresAt = qr?.expiresAt ?? null
+  // Tick when the displayed second changes, including the exact expiry of a partial second.
   useEffect(() => {
-    const tick = () => setNow(new Date())
-    const first = setTimeout(tick, 0)
-    const id = setInterval(tick, 5000)
-    return () => {
-      clearTimeout(first)
-      clearInterval(id)
+    function tick() {
+      const current = new Date()
+      setNow(current)
+      const msLeft = expiresAt === null ? 0 : expiresAt - current.getTime()
+      timer = setTimeout(tick, msLeft > 0 ? msLeft % 1000 || 1000 : 1000)
     }
-  }, [])
+    let timer = setTimeout(tick, 0)
+    return () => clearTimeout(timer)
+  }, [expiresAt])
 
   async function toggleFullscreen() {
     const screen = screenRef.current
@@ -107,7 +123,20 @@ export default function KioskQrCodePage() {
   const site = params.get("site")?.trim().slice(0, 40) || null
   const desk = params.get("desk")?.trim().slice(0, 40) || null
   const stale = misses >= STALE_AFTER_MISSES
-  const state = qr && !stale ? "live" : "waiting"
+  const remaining = expiresAt !== null && now ? Math.max(0, Math.ceil((expiresAt - now.getTime()) / 1000)) : null
+  const expired = remaining === 0
+  const activeQr = expired ? null : qr
+  let status = activeQr ? "Live" : "Loading"
+  let caption = "Point your camera here"
+  if (stale) {
+    status = qr ? "Reconnecting" : "Connecting"
+    caption = qr ? "Connection interrupted. Showing the last code." : "Connecting to the server. Please wait."
+  }
+  if (expired) {
+    if (!stale) status = "Refreshing"
+    caption = "Code expired. Waiting for a new code."
+  }
+  const state = status === "Live" ? "live" : "waiting"
   const time = now ? format(now, "HH:mm") : ""
 
   return (
@@ -173,22 +202,24 @@ export default function KioskQrCodePage() {
         <ClockitLogo className={`${styles.stageBrand} text-white`} />
         <p className={styles.live} data-state={state} role="status">
           <span className={styles.liveDot} aria-hidden="true" />
-          {state === "live" ? "Live" : qr ? "Reconnecting" : stale ? "Connecting" : "Loading"}
+          {status}
         </p>
 
-        <div className={styles.qr} role="img" aria-label={qr ? "Scan this QR code to clock in" : "Loading QR code"}>
-          {qr ? (
-            <StyledQrCode value={qr.token} size={640} variant="kiosk" className={styles.code} />
+        <div className={styles.qr} role="img" aria-label={activeQr ? "Scan this QR code to clock in" : "Loading QR code"}>
+          {activeQr ? (
+            <StyledQrCode value={activeQr.token} size={640} variant="kiosk" className={styles.code} />
           ) : (
             <div className={styles.placeholder} />
           )}
         </div>
 
-        <p className={styles.caption}>
-          {stale
-            ? qr ? "Connection interrupted. Showing the last code." : "Connecting to the server. Please wait."
-            : "Point your camera here"}
-        </p>
+        {remaining !== null && remaining > 0 ? (
+          <p className={styles.caption} role="timer">
+            Expires in <strong>{formatCountdown(remaining)}</strong>
+          </p>
+        ) : (
+          <p className={styles.caption}>{caption}</p>
+        )}
       </section>
     </main>
   )
