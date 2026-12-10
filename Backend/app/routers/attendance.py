@@ -8,7 +8,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 import secrets
@@ -34,6 +34,7 @@ from ..schemas import (
     AttendanceQrSettingsUpdate,
     AttendanceWithEmployee,
     ClockInRequest,
+    LateReasonUpdate,
     PersonalSchedule,
 )
 from ..services import attendance as svc
@@ -304,6 +305,25 @@ def my_clock_out_as_profile(db: Session = Depends(get_db), prof: Profile = Depen
         return svc.clock_out(db, emp.id)
     except ValueError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+
+
+@router.put("/my/{record_id}/late-reason", status_code=status.HTTP_204_NO_CONTENT)
+def save_my_late_reason(
+    record_id: uuid.UUID,
+    body: LateReasonUpdate,
+    db: Session = Depends(get_db),
+    prof: Profile = Depends(get_current_admin),
+):
+    emp = profile_employee(db, prof)
+    if emp is None or db.scalar(
+        update(AttendanceRecord)
+        .where(AttendanceRecord.id == record_id, AttendanceRecord.employee_id == emp.id,
+               AttendanceRecord.status == "late")
+        .values(late_reason=body.reason)
+        .returning(AttendanceRecord.id)
+    ) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Late attendance record not found.")
+    db.commit()
 
 
 # --- Admin (dashboard) ------------------------------------------------------

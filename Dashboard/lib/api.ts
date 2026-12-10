@@ -142,6 +142,11 @@ export const api = {
       body: JSON.stringify(body),
     }),
   myClockOut: () => apiFetch<AttendanceRecord>("/attendance/my/clock-out", { method: "POST" }),
+  saveMyLateReason: (recordId: string, reason: string) =>
+    apiFetch<void>(`/attendance/my/${recordId}/late-reason`, {
+      method: "PUT",
+      body: JSON.stringify({ reason }),
+    }),
   /** The currently-valid attendance QR token, to check a scan against before clocking in. */
   qrCurrent: () => apiFetch<AttendanceQrToken>("/attendance/qr/current"),
 

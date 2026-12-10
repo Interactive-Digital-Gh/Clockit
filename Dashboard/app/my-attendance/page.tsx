@@ -174,6 +174,7 @@ export default function MyAttendancePage() {
                     <div className="min-w-0 flex-1">
                       <p className="text-sm leading-5 font-medium text-ink">In {clockOf(record.clock_in_time)}</p>
                       <p className="mt-0.5 truncate text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">{detail}</p>
+                      {record.late_reason && <p className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere text-ink-secondary">Late reason: {record.late_reason}</p>}
                     </div>
                     <span
                       className={cn(

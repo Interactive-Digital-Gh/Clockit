@@ -60,6 +60,7 @@ export interface AttendanceRecord {
   clock_in_time: string
   clock_out_time: string | null
   status: string
+  late_reason?: string | null
   total_hours: number | null
   employee_id: string
   location_verified?: boolean

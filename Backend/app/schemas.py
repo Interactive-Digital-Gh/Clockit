@@ -2,9 +2,9 @@
 
 import uuid
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, computed_field, field_validator, model_validator
 
 Role = Literal["super_admin", "it", "hr", "front_desk", "employee", "traffic"]
 
@@ -206,6 +206,10 @@ class ClockInRequest(BaseModel):
     location_accuracy_m: float | None = None
 
 
+class LateReasonUpdate(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
 class AttendanceSessionOut(ORMModel):
     id: uuid.UUID
     clock_in_time: datetime
@@ -226,6 +230,7 @@ class AttendanceOut(ORMModel):
     clock_in_time: datetime
     clock_out_time: datetime | None = None
     status: str
+    late_reason: str | None = None
     total_hours: float | None = None
     verification_method: str
     location_verified: bool

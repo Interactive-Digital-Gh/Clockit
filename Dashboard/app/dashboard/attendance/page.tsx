@@ -480,6 +480,11 @@ function PersonPanel({ row, week, now, onClose }: { row: WeekRow; week: Date[]; 
               ) : (
                 <div className="mt-2.5 h-3.5 rounded-full border border-line bg-canvas" />
               )}
+              {record?.late_reason && (
+                <p className="mt-2 text-sm whitespace-pre-wrap wrap-anywhere text-ink-secondary">
+                  <span className="font-medium text-ink">Late reason</span> · {record.late_reason}
+                </p>
+              )}
             </li>
           )
         })}

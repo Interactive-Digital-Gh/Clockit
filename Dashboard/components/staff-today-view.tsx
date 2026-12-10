@@ -11,6 +11,7 @@ import { clockOf, dateKey, hoursOf, workWeek } from "@/lib/attendance-insights"
 import { effectiveMode } from "@/lib/report-locations"
 import { cn } from "@/lib/utils"
 import { useMyAttendance } from "@/hooks/use-my-attendance"
+import { LateReason } from "@/components/late-reason"
 import { useProfile } from "@/hooks/use-profile"
 import type { AttendanceRecord, WorkMode, PersonalSchedule } from "@/lib/types"
 
@@ -52,7 +53,7 @@ export function placeOf(record: AttendanceRecord, plan: PersonalSchedule | null)
 /** Today for staff: clock in from a desk on a home day, or be pointed to reception on an office day. */
 export function StaffTodayView() {
   const { profile } = useProfile()
-  const { records, today, isLoading, working, now, clockIn, clockOut, plan, modeToday: mode, agency } = useMyAttendance(30)
+  const { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, plan, modeToday: mode, agency } = useMyAttendance(30)
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] ?? ""
   const todayKey = now ? dateKey(now) : ""
@@ -169,6 +170,9 @@ export function StaffTodayView() {
             <h2 className="mt-4 font-heading text-[28px] leading-9 font-bold tracking-[-0.4px] text-ink">{title}</h2>
             <p className="mt-4 min-h-12 text-base leading-6 text-ink-secondary">{text}</p>
             {action && <div className="mt-9">{action}</div>}
+            {today?.status === "late" && (
+              <div className="mt-3"><LateReason key={today.id} record={today} onSaved={applyLateReason} /></div>
+            )}
           </div>
         </SectionCard>
 

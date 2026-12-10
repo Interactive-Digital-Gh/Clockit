@@ -7,6 +7,7 @@ import { Calendar, Check, ChevronRight } from "lucide-react"
 import { toast } from "sonner"
 
 import { ClockitLogo } from "@/components/clockit-logo"
+import { LateReason } from "@/components/late-reason"
 import { ClockDial } from "@/components/clock-dial"
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { AccountMenu } from "@/components/account-menu"
@@ -356,6 +357,13 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
           <div className="mt-1.5 max-w-[313px] text-center text-base leading-6 text-ink-secondary">{detail}</div>
           {link && <AttendanceLink />}
           <div className={cn("w-full", link ? "mt-[22px]" : "mt-[52px]")}>{action}</div>
+          {today?.status === "late" && (
+            <div className="mt-3 w-full">
+              <LateReason key={today.id} record={today} onSaved={(id, reason) =>
+                setToday(current => current?.id === id ? { ...current, late_reason: reason } : current)
+              } />
+            </div>
+          )}
         </main>
       </div>
     </div>

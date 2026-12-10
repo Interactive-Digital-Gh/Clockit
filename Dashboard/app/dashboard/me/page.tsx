@@ -17,6 +17,7 @@ import {
 import { Calendar, Check, Clock, Loader2, LogIn, LogOut, QrCode, Timer, type LucideIcon } from "lucide-react"
 
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
+import { LateReason } from "@/components/late-reason"
 import { placeOf } from "@/components/staff-today-view"
 import { PageHeader } from "@/components/ui/page-header"
 import { FilterChip, PeriodStepper, SectionCard, SectionHeader, TonePill } from "@/components/ui/section-card"
@@ -59,7 +60,7 @@ function Stat({ icon, title, value, note }: { icon: LucideIcon; title: string; v
 
 export default function MyAttendancePage() {
   const { profile } = useProfile()
-  const { records, today, isLoading, working, now, clockIn, clockOut, plan, modeToday } = useMyAttendance(365)
+  const { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, plan, modeToday } = useMyAttendance(365)
   // Null until someone steps away from the current month.
   const [picked, setPicked] = useState<Date | null>(null)
   const [lateOnly, setLateOnly] = useState(false)
@@ -131,6 +132,9 @@ export default function MyAttendancePage() {
           />
         )}
       </PageHeader>
+      {today?.status === "late" && (
+        <SectionCard className="max-w-xl px-5 py-3"><LateReason key={today.id} record={today} onSaved={applyLateReason} /></SectionCard>
+      )}
 
       <div className="grid gap-4 md:grid-cols-3">
         <Stat icon={Check} title="On time" value={view && !isLoading ? `${view.onTime} of ${view.days.length}` : "—"} note={period} />
@@ -226,6 +230,7 @@ export default function MyAttendancePage() {
                         <p className="text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
                           {where}{record.date === todayKey && " · today"}
                         </p>
+                        {record.late_reason && <p className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere text-ink-secondary">Late reason: {record.late_reason}</p>}
                       </td>
                       <td>{clockOf(record.clock_in_time)}</td>
                       <td>{clockOf(record.clock_out_time)}</td>

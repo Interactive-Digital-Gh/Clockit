@@ -100,5 +100,10 @@ export function useMyAttendance(limit = 90) {
     }
   }, [refresh])
 
-  return { records, today, isLoading, working, now, clockIn, clockOut, plan, modeToday, agency: plan?.agency ?? null }
+  function applyLateReason(recordId: string, reason: string) {
+    setToday(current => current?.id === recordId ? { ...current, late_reason: reason } : current)
+    setRecords(current => current.map(record => record.id === recordId ? { ...record, late_reason: reason } : record))
+  }
+
+  return { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, plan, modeToday, agency: plan?.agency ?? null }
 }

@@ -156,6 +156,7 @@ class AttendanceRecord(Base):
     clock_in_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     clock_out_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'present'"))
+    late_reason: Mapped[str | None] = mapped_column(String(500))
     total_hours: Mapped[float | None] = mapped_column(Numeric(6, 2))
     verification_method: Mapped[str] = mapped_column(
         String, nullable=False, server_default=text("'manual'")
