@@ -9,7 +9,7 @@ import { toast } from "sonner"
 import { ClockitLogo } from "@/components/clockit-logo"
 import { ClockDial } from "@/components/clock-dial"
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
-import { InitialsAvatar } from "@/components/ui/section-card"
+import { AccountMenu } from "@/components/account-menu"
 import { api, ApiError } from "@/lib/api"
 import { SHIFT_START_LABEL, SHIFT_START_MINUTES, dateKey } from "@/lib/attendance-insights"
 import { effectiveMode } from "@/lib/report-locations"
@@ -338,12 +338,9 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
             className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-white pr-3.5 pl-3 text-[13px] leading-[18px] font-semibold tracking-[0.1px] text-ink shadow-[0_4px_12px_-4px_rgba(33,75,146,0.06)] outline-none hover:border-line-strong focus-visible:ring-3 focus-visible:ring-ring/40"
           >
             <Calendar aria-hidden="true" className="size-4 text-brand" />
-            My attendance
+            <span className="max-[359px]:sr-only">My attendance</span>
           </Link>
-          <InitialsAvatar
-            name={profile?.full_name || profile?.email}
-            className="size-9 border border-line bg-white max-[359px]:hidden text-sm leading-5 font-medium tracking-normal text-ink"
-          />
+          <AccountMenu profile={profile} />
         </header>
 
         <main className="relative flex flex-1 flex-col items-center">
