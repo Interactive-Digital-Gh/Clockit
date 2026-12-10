@@ -1,4 +1,4 @@
-"""Clock-in reconciliation and dated staffing assignments for Traffic."""
+"""Clock-in reconciliation and dated staffing assignments for HR work planning."""
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Literal
@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..database import get_db
 from ..deps import get_current_admin
-from ..models import Agency, AttendanceRecord, Employee, Profile, ROLE_TRAFFIC, StaffWorkDay, TrafficDelegation
+from ..models import Agency, AttendanceRecord, Employee, Profile, ROLE_HR, StaffWorkDay, TrafficDelegation
 from ..schemas import (
     StaffWorkDayOut, StaffWorkDayUpdate, TrafficCoverage, TrafficDay,
     TrafficDelegationCreate, TrafficDelegationOut, TrafficEmployee, TrafficReportEmployee,
@@ -23,7 +23,7 @@ from ..services.report_email import build_report, render_csv, render_pdf
 from ..services.report_locations import location_check, planned_location, recorded_location, work_days_in_range
 from ..services.work_schedule import pattern_on
 
-router = APIRouter(prefix="/traffic", tags=["traffic"])
+router = APIRouter(prefix="/traffic", tags=["work planning"])
 
 
 @dataclass(frozen=True)
@@ -33,19 +33,19 @@ class TrafficAccess:
 
     def check_range(self, start: date, end: date) -> None:
         if self.coverage and (start < self.coverage.start_date or end > self.coverage.end_date):
-            raise HTTPException(403, "Choose dates within your Traffic handover.")
+            raise HTTPException(403, "Choose dates within your planning handover.")
 
 
 def company_scope(profile: Profile = Depends(get_current_admin), db: Session = Depends(get_db)) -> TrafficAccess:
     coverage = traffic.active_coverage(db, profile)
-    if profile.role != ROLE_TRAFFIC and coverage is None:
-        raise HTTPException(403, "You do not have access to the ID Traffic workspace.")
+    if profile.role != ROLE_HR and coverage is None:
+        raise HTTPException(403, "You do not have access to Interactive Digital work planning.")
     return TrafficAccess(traffic.agency_ids(db), coverage)
 
 
-def traffic_owner(profile: Profile = Depends(get_current_admin)) -> Profile:
-    if profile.role != ROLE_TRAFFIC:
-        raise HTTPException(403, "Only assigned Traffic users can manage handovers.")
+def planning_owner(profile: Profile = Depends(get_current_admin)) -> Profile:
+    if profile.role != ROLE_HR:
+        raise HTTPException(403, "Only HR staff can manage handovers.")
     return profile
 
 
@@ -57,7 +57,7 @@ def delegation_output(delegation: TrafficDelegation, staff: Profile) -> TrafficD
 
 
 @router.get("/delegations", response_model=list[TrafficDelegationOut])
-def list_delegations(owner: Profile = Depends(traffic_owner), db: Session = Depends(get_db)):
+def list_delegations(owner: Profile = Depends(planning_owner), db: Session = Depends(get_db)):
     rows = db.execute(
         select(TrafficDelegation, Profile).join(Profile, Profile.id == TrafficDelegation.delegate_id)
         .where(
@@ -73,7 +73,7 @@ def list_delegations(owner: Profile = Depends(traffic_owner), db: Session = Depe
 @router.post("/delegations", response_model=TrafficDelegationOut, status_code=201)
 def delegate_traffic(
     body: TrafficDelegationCreate,
-    owner: Profile = Depends(traffic_owner),
+    owner: Profile = Depends(planning_owner),
     db: Session = Depends(get_db),
 ):
     if body.start_date < today():
@@ -83,15 +83,15 @@ def delegate_traffic(
         func.lower(func.trim(Profile.email)) == body.staff_email.strip().lower(),
     ).limit(2)).all()
     staff = profiles[0] if len(profiles) == 1 else None
-    if staff is None or staff.id == owner.id or staff.role == ROLE_TRAFFIC or not traffic.is_eligible_delegate(db, staff, ids):
+    if staff is None or staff.id == owner.id or staff.role == ROLE_HR or not traffic.is_eligible_delegate(db, staff, ids):
         raise HTTPException(422, "Choose an active ID staff member with their own Clockit account.")
 
     # Serialize handover creation with other handovers and role changes.
     locked_owner = db.scalar(select(Profile.id).where(
-        Profile.id == owner.id, Profile.role == ROLE_TRAFFIC
+        Profile.id == owner.id, Profile.role == ROLE_HR
     ).with_for_update())
     if locked_owner is None:
-        raise HTTPException(403, "Only assigned Traffic users can manage handovers.")
+        raise HTTPException(403, "Only HR staff can manage handovers.")
     existing = db.scalar(select(TrafficDelegation.id).where(
         TrafficDelegation.owner_id == owner.id,
         TrafficDelegation.revoked_at.is_(None),
@@ -114,14 +114,14 @@ def delegate_traffic(
 @router.delete("/delegations/{delegation_id}", status_code=204)
 def revoke_delegation(
     delegation_id: UUID,
-    owner: Profile = Depends(traffic_owner),
+    owner: Profile = Depends(planning_owner),
     db: Session = Depends(get_db),
 ):
     delegation = db.scalar(select(TrafficDelegation).where(
         TrafficDelegation.id == delegation_id, TrafficDelegation.owner_id == owner.id,
     ).with_for_update())
     if delegation is None:
-        raise HTTPException(404, "Traffic handover not found.")
+        raise HTTPException(404, "Planning handover not found.")
     if delegation.revoked_at is None:
         delegation.revoked_at = datetime.now(timezone.utc)
         db.commit()
@@ -193,7 +193,7 @@ def save_work_day(
         Employee.id == employee_id, Employee.agency_id.in_(access.ids), Employee.is_active
     ).with_for_update())
     if employee is None or not traffic.staff_on_day(employee, day):
-        raise HTTPException(404, "Employee is outside the Traffic roster for this date.")
+        raise HTTPException(404, "Employee is outside the planning roster for this date.")
     if body.reconciled_location and day > today():
         raise HTTPException(422, "Future attendance cannot be reconciled.")
 
@@ -253,7 +253,7 @@ def traffic_report(date_from: date, date_to: date, format: Literal["pdf", "csv"]
         db, date_from, date_to, agency_ids=access.ids, compare_previous=access.coverage is None,
     )
     content = render_pdf(report) if format == "pdf" else render_csv(report)
-    filename = f"ID-Traffic-{date_from}-{date_to}.{format}"
+    filename = f"ID-Work-Planning-{date_from}-{date_to}.{format}"
     return Response(content, media_type="application/pdf" if format == "pdf" else "text/csv",
                     headers={"Cache-Control": "private, no-store",
                              "Content-Disposition": f'attachment; filename="{filename}"'})

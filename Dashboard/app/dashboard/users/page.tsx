@@ -31,7 +31,6 @@ const ROLE_LABELS: Record<Role, string> = {
   it: "IT",
   hr: "HR",
   front_desk: "Front desk",
-  traffic: "Traffic",
   employee: "Staff",
 }
 
@@ -40,7 +39,6 @@ const ROLE_TONES: Record<Role, Tone> = {
   it: "neutral",
   hr: "success",
   front_desk: "info",
-  traffic: "warning",
   employee: "neutral",
 }
 
@@ -49,37 +47,35 @@ const ROLE_SCOPE: Record<Role, string> = {
   it: "Everything",
   hr: "All agencies",
   front_desk: "Attendance and reports",
-  traffic: "Work schedules",
   employee: "Own attendance",
 }
 
 const ALL_ROLES = Object.keys(ROLE_LABELS) as Role[]
-const TRAFFIC_MAILBOX_ROLES: Role[] = ["employee", "traffic"]
 
-type Filter = "admins" | "front_desk" | "traffic" | "hr" | "it" | "employee"
+type Filter = "admins" | "front_desk" | "hr" | "it" | "employee"
 
 const FILTERS: { key: Filter; label: string; match: (role: Role) => boolean }[] = [
   { key: "admins", label: "All admins", match: (role) => role !== "employee" },
   { key: "front_desk", label: "Front desk", match: (role) => role === "front_desk" },
-  { key: "traffic", label: "Traffic", match: (role) => role === "traffic" },
   { key: "hr", label: "HR", match: (role) => role === "hr" },
   { key: "it", label: "IT", match: (role) => role === "it" || role === "super_admin" },
   { key: "employee", label: "Staff", match: (role) => role === "employee" },
 ]
 
 // What each role can open in this dashboard. Mirrors the sidebar and page guards.
-const ACCESS_COLUMNS = ["Front desk", "Traffic", "HR", "IT"] as const
-const ACCESS_ROWS: { area: string; access: [boolean, boolean, boolean, boolean] }[] = [
-  { area: "My day and my attendance", access: [true, true, true, true] },
-  { area: "Team attendance", access: [true, false, true, true] },
-  { area: "Work schedules", access: [false, true, true, true] },
-  { area: "Reports", access: [true, true, true, true] },
-  { area: "Employee data", access: [false, false, true, true] },
-  { area: "Reset employee passwords", access: [false, false, false, true] },
-  { area: "Announcements", access: [false, false, true, true] },
-  { area: "Agencies", access: [false, false, true, true] },
-  { area: "QR codes", access: [false, false, false, true] },
-  { area: "Users and roles", access: [false, false, false, true] },
+const ACCESS_COLUMNS = ["Front desk", "HR", "IT"] as const
+const ACCESS_ROWS: { area: string; access: [boolean, boolean, boolean] }[] = [
+  { area: "My day and my attendance", access: [true, true, true] },
+  { area: "Team attendance", access: [true, true, true] },
+  { area: "Employee work schedules", access: [false, true, true] },
+  { area: "Work planning and handovers", access: [false, true, false] },
+  { area: "Attendance reports", access: [true, true, true] },
+  { area: "Employee data", access: [false, true, true] },
+  { area: "Reset employee passwords", access: [false, false, true] },
+  { area: "Announcements", access: [false, true, true] },
+  { area: "Agencies", access: [false, true, true] },
+  { area: "QR codes", access: [false, false, true] },
+  { area: "Users and roles", access: [false, false, true] },
 ]
 
 function signInLabel(profile: Profile): string {
@@ -325,19 +321,24 @@ function UsersPageContent() {
                   <Select
                     value={managing.role}
                     onValueChange={(value) => value && handleRoleChange(managing.id, value as Role)}
-                    disabled={managing.id === currentUserId}
+                    disabled={managing.id === currentUserId || managing.is_traffic_mailbox}
                   >
                     <SelectTrigger aria-label="Role" className="w-full">
                       <SelectValue>{() => `${ROLE_LABELS[managing.role]} · ${ROLE_SCOPE[managing.role]}`}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
-                      {(managing.is_traffic_mailbox ? TRAFFIC_MAILBOX_ROLES : ALL_ROLES).map((role) => (
+                      {ALL_ROLES.map((role) => (
                         <SelectItem key={role} value={role}>
                           {ROLE_LABELS[role]} · {ROLE_SCOPE[role]}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+                  {managing.is_traffic_mailbox && (
+                    <p className="text-[13px] leading-[18px] text-ink-tertiary">
+                      This shared mailbox is limited to Staff access.
+                    </p>
+                  )}
                   {managing.id === currentUserId && (
                     <p className="text-[13px] leading-[18px] text-ink-tertiary">
                       You can&apos;t change your own role. Ask another IT admin.

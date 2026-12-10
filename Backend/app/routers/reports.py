@@ -14,10 +14,9 @@ import secrets as pysecrets
 from ..config import get_settings
 from ..database import get_db
 from ..deps import require_roles
-from ..models import VIEW_ALL_ROLES, ROLE_TRAFFIC, Agency, AttendanceRecord, Employee, Profile
+from ..models import VIEW_ALL_ROLES, Agency, AttendanceRecord, Employee, Profile
 from ..schemas import AttendanceSummary, EmailReportRequest, EmailReportResult, OverviewMetrics
 from ..services.attendance import today
-from ..services.traffic import TRAFFIC_EMAIL
 from ..services.report_email import send_report
 
 router = APIRouter(prefix="/reports", tags=["reports"])
@@ -104,7 +103,7 @@ def email_weekly_report(
     last_monday = t - timedelta(days=t.weekday() + 7)
     last_sunday = last_monday + timedelta(days=6)
 
-    recipients = db.scalars(select(Profile).where(((Profile.role.in_(VIEW_ALL_ROLES)) | ((Profile.role == ROLE_TRAFFIC) & (func.lower(Profile.email) == TRAFFIC_EMAIL))))).all()
+    recipients = db.scalars(select(Profile).where(Profile.role.in_(VIEW_ALL_ROLES))).all()
     return [
         EmailReportResult(sent=send_report(db, p.email, last_monday, last_sunday), to=p.email)
         for p in recipients

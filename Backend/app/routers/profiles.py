@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_admin, require_roles
-from ..models import ROLE_EMPLOYEE, ROLE_TRAFFIC, USER_MANAGER_ROLES, Profile, TrafficDelegation
+from ..models import ROLE_EMPLOYEE, ROLE_HR, USER_MANAGER_ROLES, Profile, TrafficDelegation
 from ..schemas import MyProfileOut, ProfileOut, ProfileRoleUpdate, SetPasswordRequest
 from ..security import hash_password
 from ..services.traffic import TRAFFIC_EMAIL, active_coverage
@@ -35,9 +35,9 @@ def update_role(
     prof = db.get(Profile, profile_id, with_for_update=True)
     if not prof:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Profile not found")
-    if prof.email.casefold() == TRAFFIC_EMAIL and body.role not in (ROLE_EMPLOYEE, ROLE_TRAFFIC):
-        raise HTTPException(422, "This mailbox can only use the Employee or Traffic role.")
-    if prof.role == ROLE_TRAFFIC and body.role != ROLE_TRAFFIC:
+    if prof.email.casefold() == TRAFFIC_EMAIL and body.role != ROLE_EMPLOYEE:
+        raise HTTPException(422, "This shared mailbox can only use the Staff role.")
+    if prof.role == ROLE_HR and body.role != ROLE_HR:
         db.execute(update(TrafficDelegation).where(
             TrafficDelegation.owner_id == prof.id, TrafficDelegation.revoked_at.is_(None),
         ).values(revoked_at=datetime.now(timezone.utc)))

@@ -1,4 +1,4 @@
-"""Traffic permissions, staffing assignments, and attendance reconciliation."""
+"""HR planning permissions, staffing assignments, and attendance reconciliation."""
 import unittest
 from io import BytesIO
 from datetime import date, datetime, timedelta, timezone
@@ -16,6 +16,7 @@ from sqlalchemy.pool import StaticPool
 from app.database import get_db
 from app.main import app
 from app.models import ALL_ROLES, Agency, AttendanceRecord, AttendanceSession, Employee, Profile, StaffWorkDay, TrafficDelegation
+from app.routers import reports
 from app.security import TYPE_ADMIN, create_access_token
 from app.services import traffic
 from app.services.report_email import build_report, send_report
@@ -54,7 +55,7 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.field = self.new(Agency, name="ID Field", agency_code="ID-REM")
         self.other = self.new(Agency, name="Company Two", agency_code="OTHER")
         self.admin = self.new(Profile, email="blaise.mennia@interactivedigital.com.gh", role="it")
-        self.operator = self.new(Profile, email=traffic.TRAFFIC_EMAIL, role="traffic")
+        self.hr = self.new(Profile, email="hr@example.org", role="hr")
         self.member = self.new(Profile, email="employee@example.org", role="employee")
         mapping = patch.object(traffic.get_settings(), "id_traffic_agency_ids", (self.hq.id, self.field.id))
         mapping.start()
@@ -101,7 +102,7 @@ class TrafficWorkspaceTests(unittest.TestCase):
 
         path = f"/employees/{employee.id}/password"
         with patch("app.routers.employees.hash_password", return_value="updated-hash") as hash_password:
-            for profile in (hr, self.member, self.operator):
+            for profile in (hr, self.member, self.hr):
                 response = self.client.patch(path, headers=self.headers(profile), json={"password": "test-password"})
                 self.assertEqual(response.status_code, 403, response.text)
             hash_password.assert_not_called()
@@ -113,13 +114,13 @@ class TrafficWorkspaceTests(unittest.TestCase):
             self.db.refresh(employee)
             self.assertEqual(employee.password_hash, "updated-hash")
 
-    def test_traffic_roles_see_id_only_rows_and_downloads(self):
-        assigned = self.client.patch(f"/profiles/{self.member.id}/role", headers=self.headers(self.admin), json={"role": "traffic"})
+    def test_hr_planning_roster_and_exports_are_scoped_to_id(self):
+        assigned = self.client.patch(f"/profiles/{self.member.id}/role", headers=self.headers(self.admin), json={"role": "hr"})
         self.assertEqual(assigned.status_code, 200, assigned.text)
         path = f"/traffic/day?day={self.day}&agency_id={self.other.id}"
         day = self.get(path, self.member)
         self.assertEqual(day.status_code, 200, day.text)
-        self.assertEqual(day.json(), self.get(path, self.operator).json())
+        self.assertEqual(day.json(), self.get(path, self.hr).json())
         rows = day.json()["employees"]
         self.assertEqual({r["name"] for r in rows}, {"ID Arrival", "ID Field Staff", "New ID Employee"})
         self.assertTrue(all("clock_in_public_ip" not in r for r in rows))
@@ -132,7 +133,7 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.get(summary_url, self.admin).status_code, 403)
         for fmt in ("pdf", "csv"):
             url = f"/traffic/report?date_from={self.day}&date_to={self.day}&format={fmt}"
-            results = [self.get(url, p) for p in (self.member, self.operator)]
+            results = [self.get(url, p) for p in (self.member, self.hr)]
             for response in results:
                 self.assertEqual(response.status_code, 200, response.content[:50])
                 self.assertIn("no-store", response.headers["cache-control"])
@@ -156,13 +157,15 @@ class TrafficWorkspaceTests(unittest.TestCase):
         admin_headers = self.headers(self.admin)
         role_path = f"/profiles/{self.member.id}/role"
         self.assertEqual(self.client.get(day, headers=member_headers).status_code, 403)
-        self.assertEqual(self.client.patch(role_path, headers=member_headers, json={"role": "traffic"}).status_code, 403)
-        assigned = self.client.patch(role_path, headers=admin_headers, json={"role": "traffic"})
+        self.assertEqual(self.client.patch(role_path, headers=member_headers, json={"role": "hr"}).status_code, 403)
+        retired = self.client.patch(role_path, headers=admin_headers, json={"role": "traffic"})
+        self.assertEqual(retired.status_code, 422)
+        assigned = self.client.patch(role_path, headers=admin_headers, json={"role": "hr"})
         self.assertEqual(assigned.status_code, 200, assigned.text)
-        self.assertEqual(assigned.json()["role"], "traffic")
-        self.assertEqual(self.client.get("/profiles/me", headers=member_headers).json()["role"], "traffic")
+        self.assertEqual(assigned.json()["role"], "hr")
+        self.assertEqual(self.client.get("/profiles/me", headers=member_headers).json()["role"], "hr")
         self.assertEqual(self.client.get(day, headers=member_headers).status_code, 200)
-        self.assertEqual(self.client.get("/reports/overview", headers=member_headers).status_code, 403)
+        self.assertEqual(self.client.get("/reports/overview", headers=member_headers).status_code, 200)
         employee = self.db.scalar(select(Employee).where(Employee.name == "ID Arrival"))
         employee.email = self.member.email
         self.db.commit()
@@ -172,20 +175,19 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.assertEqual({row["employee_id"] for row in personal.json()}, {str(employee.id)})
         self.assertEqual(self.client.get("/attendance/my/today", headers=member_headers).status_code, 200)
 
-        traffic_headers = self.headers(self.member)
+        hr_headers = self.headers(self.member)
         revoked = self.client.patch(role_path, headers=admin_headers, json={"role": "employee"})
         self.assertEqual(revoked.status_code, 200, revoked.text)
-        self.assertEqual(self.client.get(day, headers=traffic_headers).status_code, 403)
+        self.assertEqual(self.client.get(day, headers=hr_headers).status_code, 403)
 
-        self.operator.role = "employee"
+        self.hr.role = "employee"
         self.db.commit()
-        self.assertEqual(self.get(day, self.operator).status_code, 403)
-        self.assertFalse(send_report(self.db, self.operator.email, self.day, self.day))
+        self.assertEqual(self.get(day, self.hr).status_code, 403)
 
     def test_staff_assignment_and_reconciliation_in_the_daily_roster_and_reports(self):
         employee = self.db.scalar(select(Employee).where(Employee.name == "New ID Employee"))
         path = f"/traffic/day/{self.day}/employees/{employee.id}"
-        headers = self.headers(self.operator)
+        headers = self.headers(self.hr)
         plan = {"revision": 0, "planned_location": "client_program", "assignment_detail": "Airport launch"}
         response = self.client.put(path, headers=headers, json=plan)
         self.assertEqual(response.status_code, 200, response.text)
@@ -197,15 +199,15 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.assertEqual(report.absent_days(summary), 1)
         check = next(row for row in report.locations if row["employee_id"] == str(employee.id))
         self.assertEqual(check["check"], "No clock-in")
-        roster = self.get(f"/traffic/day?day={self.day}", self.operator).json()["employees"]
+        roster = self.get(f"/traffic/day?day={self.day}", self.hr).json()["employees"]
         self.assertEqual(next(row for row in roster if row["id"] == str(employee.id))["schedule_check"], check["check"])
 
         edited = {**plan, "revision": 1, "reconciled_location": "off_site", "reconciliation_note": "Confirmed by project lead"}
         response = self.client.put(path, headers=headers, json=edited)
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(self.db.get(StaffWorkDay, (employee.id, self.day)).updated_by, self.operator.id)
+        self.assertEqual(self.db.get(StaffWorkDay, (employee.id, self.day)).updated_by, self.hr.id)
 
-        roster = self.get(f"/traffic/day?day={self.day}", self.operator).json()["employees"]
+        roster = self.get(f"/traffic/day?day={self.day}", self.hr).json()["employees"]
         row = next(item for item in roster if item["id"] == str(employee.id))
         self.assertEqual(row["planned"], "Client program (Airport launch)")
         self.assertEqual(row["work_day"]["reconciled_location"], "off_site")
@@ -216,9 +218,9 @@ class TrafficWorkspaceTests(unittest.TestCase):
         summary = next(item for item in report.employees if item.name == employee.name)
         self.assertEqual(report.absent_days(summary), 0)
         self.assertEqual(report.total_records, 2)
-        exported = self.get(f"/traffic/report?date_from={self.day}&date_to={self.day}&format=csv", self.operator)
+        exported = self.get(f"/traffic/report?date_from={self.day}&date_to={self.day}&format=csv", self.hr)
         self.assertIn("Client program (Airport launch),No clock-in,Reconciled: Off-site", exported.text)
-        preview = self.get(f"/traffic/report/summary?date_from={self.day}&date_to={self.day}", self.operator)
+        preview = self.get(f"/traffic/report/summary?date_from={self.day}&date_to={self.day}", self.hr)
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertEqual(preview.json()["reconciled_days"], 1)
         self.assertEqual(preview.json()["missing_days"], 0)
@@ -232,7 +234,7 @@ class TrafficWorkspaceTests(unittest.TestCase):
         outside = self.db.scalar(select(Employee).where(Employee.name == "Outside Staff"))
         employee = self.db.scalar(select(Employee).where(Employee.name == "New ID Employee"))
         path = f"/traffic/day/{self.day}/employees/{employee.id}"
-        headers = self.headers(self.operator)
+        headers = self.headers(self.hr)
         plan = {"revision": 0, "planned_location": "home"}
         self.assertEqual(self.client.put(path, headers=self.headers(self.member), json=plan).status_code, 403)
         self.assertEqual(self.client.put(f"/traffic/day/{self.day}/employees/{outside.id}", headers=headers, json=plan).status_code, 404)
@@ -245,10 +247,10 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.put(future, headers=headers, json={**plan, "reconciled_location": "home", "reconciliation_note": "Confirmed"}).status_code, 422)
         self.assertEqual(self.client.put(future, headers=headers, json=plan).status_code, 200)
 
-    def test_traffic_user_clocks_in_on_their_own_record(self):
-        employee = self.new(Employee, name="Traffic Operator", agency=self.hq, email=self.operator.email)
+    def test_hr_planner_clocks_in_on_their_own_record(self):
+        employee = self.new(Employee, name="HR Planner", agency=self.hq, email=self.hr.email)
         self.db.commit()
-        headers = self.headers(self.operator)
+        headers = self.headers(self.hr)
         arrival = self.client.post("/attendance/my/clock-in", headers=headers, json={})
         self.assertEqual(arrival.status_code, 200, arrival.text)
         self.assertEqual(arrival.json()["employee_id"], str(employee.id))
@@ -286,7 +288,7 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.db.scalar(select(Employee).where(Employee.name == "Outside Staff")).email = outsider.email
         self.db.commit()
         path = "/traffic/delegations"
-        owner_headers = self.headers(self.operator)
+        owner_headers = self.headers(self.hr)
         staff_headers = self.headers(self.member)
         end = self.day + timedelta(days=1)
         details = {"staff_email": self.member.email, "start_date": self.day.isoformat(), "end_date": end.isoformat()}
@@ -303,7 +305,7 @@ class TrafficWorkspaceTests(unittest.TestCase):
             profile = self.get("/profiles/me", self.member).json()
             self.assertEqual(profile["role"], "employee")
             self.assertEqual(profile["traffic_coverage"], {"start_date": self.day.isoformat(), "end_date": end.isoformat()})
-            self.assertEqual(self.get(path, self.operator).json(), [created.json()])
+            self.assertEqual(self.get(path, self.hr).json(), [created.json()])
             self.assertEqual(self.client.post(path, headers=staff_headers, json=details).status_code, 403)
             outside_day = self.day - timedelta(days=1)
             self.assertEqual(self.get(f"/traffic/day?day={outside_day}", self.member).status_code, 403)
@@ -346,12 +348,14 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.db.commit()
         week_path = f"/schedules/{employee.id}/week/{self.day}"
         pattern_path = f"/schedules/{employee.id}/pattern"
-        headers = self.headers(self.operator)
-        before = self.get(week_path, self.operator).json()
+        headers = self.headers(self.hr)
+        before = self.get(week_path, self.hr).json()
         self.assertTrue(before["can_repeat"])
         self.assertEqual(self.get(week_path, self.member).status_code, 403)
         outside = self.db.scalar(select(Employee).where(Employee.name == "Outside Staff"))
-        self.assertEqual(self.get(f"/schedules/{outside.id}/week/{self.day}", self.operator).status_code, 404)
+        outside_week = f"/schedules/{outside.id}/week/{self.day}"
+        self.assertEqual(self.get(outside_week, self.hr).status_code, 200)
+        self.assertEqual(self.get(outside_week + "?traffic_workspace=true", self.hr).status_code, 404)
 
         home = ["remote"] * 5 + ["off"] * 2
         office = ["office"] * 5 + ["off"] * 2
@@ -374,7 +378,7 @@ class TrafficWorkspaceTests(unittest.TestCase):
                          {str(self.day): "off_site"})
 
         def roster(day):
-            rows = self.get(f"/traffic/day?day={day}", self.operator).json()["employees"]
+            rows = self.get(f"/traffic/day?day={day}", self.hr).json()["employees"]
             return next(row for row in rows if row["id"] == str(employee.id))
         self.assertEqual(roster(self.day)["planned"], "Off-site")
         self.assertEqual(roster(self.day)["repeat_label"], "Every 5 weeks")
@@ -393,18 +397,49 @@ class TrafficWorkspaceTests(unittest.TestCase):
             "version": week["version"], "pattern": None,
         }).status_code, 409)
 
-    def test_mapping_and_delivered_report(self):
-        self.member.role = "traffic"
+    def test_planning_mapping_does_not_restrict_hr_attendance_email(self):
+        self.member.role = "hr"
         self.db.commit()
-        for profile in (self.operator, self.member):
+        for profile in (self.hr, self.member):
             with patch("app.services.report_email.send_email", return_value=True) as mail:
                 self.assertTrue(send_report(self.db, profile.email, self.day, self.day))
                 self.assertIn("ID Arrival", mail.call_args.kwargs["html"])
-                self.assertNotIn("Outside Staff", mail.call_args.kwargs["html"])
-                self.assertNotIn(b"Outside Staff", mail.call_args.kwargs["attachments"][1][1])
+                self.assertIn("Outside Staff", mail.call_args.kwargs["html"])
+                self.assertIn(b"Outside Staff", mail.call_args.kwargs["attachments"][1][1])
         self.hq.is_active = False
         self.db.commit()
         self.assertEqual(self.get(f"/traffic/day?day={self.day}", self.member).status_code, 409)
+
+    def test_shared_mailbox_stays_staff_and_is_excluded_from_report_delivery(self):
+        mailbox = self.new(Profile, role="employee", email=traffic.TRAFFIC_EMAIL.upper())
+        self.db.commit()
+        assigned = self.client.patch(f"/profiles/{mailbox.id}/role", headers=self.headers(self.admin),
+                                     json={"role": "hr"})
+        self.assertEqual(assigned.status_code, 422)
+        self.assertEqual(self.get(f"/traffic/day?day={self.day}", mailbox).status_code, 403)
+        with patch("app.services.report_email.send_email") as mail:
+            self.assertFalse(send_report(self.db, mailbox.email, self.day, self.day))
+            mail.assert_not_called()
+        with patch.object(reports.settings, "report_email_key", "scheduled-test"), patch.object(reports, "send_report", return_value=True):
+            result = self.client.post("/reports/email/weekly", headers={"x-report-key": "scheduled-test"})
+        self.assertEqual(result.status_code, 200)
+        self.assertCountEqual([r["to"] for r in result.json()], [self.hr.email, self.admin.email])
+
+    def test_removing_hr_revokes_handovers_permanently(self):
+        employee = self.db.scalar(select(Employee).where(Employee.name == "ID Arrival"))
+        employee.email = self.member.email
+        handover = self.new(TrafficDelegation, owner_id=self.hr.id, delegate_id=self.member.id,
+                            start_date=self.day, end_date=self.day)
+        self.db.commit()
+        role_path = f"/profiles/{self.hr.id}/role"
+        roster = f"/traffic/day?day={self.day}"
+        with patch("app.services.traffic.today", return_value=self.day):
+            self.assertEqual(self.get(roster, self.member).status_code, 200)
+            for role in ("employee", "hr"):
+                updated = self.client.patch(role_path, headers=self.headers(self.admin), json={"role": role})
+                self.assertEqual(updated.status_code, 200)
+                self.assertEqual(self.get(roster, self.member).status_code, 403)
+        self.assertIsNotNone(handover.revoked_at)
 
     def test_agency_logos_can_be_managed_independently(self):
         def image_bytes(color, size=(400, 120)):
@@ -417,17 +452,17 @@ class TrafficWorkspaceTests(unittest.TestCase):
 
         id_path = f"/agencies/{self.hq.id}/logo"
         other_path = f"/agencies/{self.other.id}/logo"
-        self.assertEqual(self.get("/traffic/logo", self.operator).status_code, 204)
+        self.assertEqual(self.get("/traffic/logo", self.hr).status_code, 204)
 
         other = upload(self.other, image_bytes("green"))
         self.assertEqual(other.status_code, 200)
-        self.assertEqual(self.get("/traffic/logo", self.operator).status_code, 204)
+        self.assertEqual(self.get("/traffic/logo", self.hr).status_code, 204)
         first = upload(self.hq, image_bytes("red"))
         self.assertEqual(first.status_code, 200)
         self.assertIsNotNone(first.json()["logo_version"])
         self.assertNotIn("logo_png", first.json())
 
-        logo = self.get("/traffic/logo", self.operator)
+        logo = self.get("/traffic/logo", self.hr)
         self.assertEqual(logo.content, self.get(id_path, self.admin).content)
         self.assertNotEqual(logo.content, self.get(other_path, self.admin).content)
         self.assertEqual(logo.headers["content-type"], "image/png")
@@ -437,17 +472,17 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.assertEqual(upload(self.hq, b"<svg/>").status_code, 422)
         self.assertEqual(upload(self.hq, image_bytes("red", (4097, 1))).status_code, 422)
         self.assertEqual(upload(self.hq, b"x" * (1024 * 1024 + 1)).status_code, 413)
-        self.assertEqual(upload(self.hq, image_bytes("blue"), self.operator).status_code, 403)
-        self.assertEqual(self.get(other_path, self.operator).status_code, 403)
+        self.assertEqual(upload(self.hq, image_bytes("blue"), self.member).status_code, 403)
+        self.assertEqual(self.get(other_path, self.hr).status_code, 200)
         self.assertEqual(self.get(id_path, self.admin).content, logo.content)
 
         replacement = upload(self.hq, image_bytes("blue"))
         self.assertEqual(replacement.status_code, 200)
         self.assertNotEqual(replacement.json()["logo_version"], first.json()["logo_version"])
-        self.assertNotEqual(self.get("/traffic/logo", self.operator).content, logo.content)
-        self.assertEqual(self.client.delete(id_path, headers=self.headers(self.operator)).status_code, 403)
+        self.assertNotEqual(self.get("/traffic/logo", self.hr).content, logo.content)
+        self.assertEqual(self.client.delete(id_path, headers=self.headers(self.member)).status_code, 403)
         removed = self.client.delete(id_path, headers=self.headers(self.admin))
         self.assertEqual(removed.status_code, 200)
         self.assertIsNone(removed.json()["logo_version"])
-        self.assertEqual(self.get("/traffic/logo", self.operator).status_code, 204)
+        self.assertEqual(self.get("/traffic/logo", self.hr).status_code, 204)
         self.assertEqual(self.get(other_path, self.admin).status_code, 200)

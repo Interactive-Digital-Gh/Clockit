@@ -123,7 +123,7 @@ export const api = {
       body: JSON.stringify({ password }),
     }),
   issueOptions: () => apiFetch<{ attendance_available: boolean }>("/issues/options", { cache: "no-store" }),
-  reportIssue: (details: string, source: "Dashboard" | "Traffic workspace", category: IssueCategory) =>
+  reportIssue: (details: string, source: "Dashboard", category: IssueCategory) =>
     apiFetch<void>("/issues", {
       method: "POST",
       body: JSON.stringify({ details, source, category: category === "technical" ? undefined : category }),

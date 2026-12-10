@@ -31,7 +31,7 @@ export function ReportIssueDialog({
   trigger,
   initialCategory = "technical",
 }: {
-  source: "Dashboard" | "Traffic workspace"
+  source: "Dashboard"
   trigger: ReactElement
   initialCategory?: IssueCategory
 }) {

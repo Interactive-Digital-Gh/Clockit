@@ -30,12 +30,11 @@ from .database import Base
 ROLE_SUPER_ADMIN = "super_admin"
 ROLE_IT = "it"
 ROLE_HR = "hr"
-ROLE_TRAFFIC = "traffic"
 ROLE_FRONT_DESK = "front_desk"
 # Regular staff: dashboard shows only their own attendance. Default for
 # new sign-ups until promoted.
 ROLE_EMPLOYEE = "employee"
-ALL_ROLES = (ROLE_SUPER_ADMIN, ROLE_IT, ROLE_HR, ROLE_FRONT_DESK, ROLE_EMPLOYEE, ROLE_TRAFFIC)
+ALL_ROLES = (ROLE_SUPER_ADMIN, ROLE_IT, ROLE_HR, ROLE_FRONT_DESK, ROLE_EMPLOYEE)
 # Roles allowed to browse other people's attendance/employee data.
 VIEW_ALL_ROLES = (ROLE_SUPER_ADMIN, ROLE_IT, ROLE_HR, ROLE_FRONT_DESK)
 ADMIN_ROLES = (ROLE_SUPER_ADMIN, ROLE_IT, ROLE_HR)
@@ -349,7 +348,7 @@ class Profile(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "role in ('super_admin', 'it', 'hr', 'front_desk', 'employee', 'traffic')",
+            "role in ('super_admin', 'it', 'hr', 'front_desk', 'employee')",
             name="profiles_role_check",
         ),
     )

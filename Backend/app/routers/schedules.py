@@ -61,7 +61,7 @@ def read_week(employee_id: UUID, week: date, response: Response, access: Traffic
     first = max(week, coverage.start_date) if coverage else week
     last = min(end, coverage.end_date) if coverage else end
     if first > last:
-        raise HTTPException(403, "Choose a week within your Traffic handover.")
+        raise HTTPException(403, "Choose a week within your planning handover.")
     assignments = work_days_in_range(db, [employee_id], first, last)
     days = []
     for offset in range((last - first).days + 1):

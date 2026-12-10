@@ -21,7 +21,6 @@ from html import escape
 from uuid import UUID
 from math import cos, pi, sin
 
-from fastapi import HTTPException
 from fpdf import FPDF
 from fpdf.fonts import FontFace
 from sqlalchemy import or_, select
@@ -546,16 +545,9 @@ def send_report(
 ) -> bool:
     """message: optional personal note from the sender, shown at the top of
     the email body (not in the attachments)."""
-    ids = None
-    is_traffic = traffic.email_has_traffic_role(db, to)
-    if to.casefold() == traffic.TRAFFIC_EMAIL and not is_traffic:
+    if to.casefold() == traffic.TRAFFIC_EMAIL:
         return False
-    if is_traffic:
-        try:
-            ids = traffic.agency_ids(db)
-        except HTTPException:
-            return False
-    report = build_report(db, date_from, date_to, agency_ids=ids)
+    report = build_report(db, date_from, date_to)
     stem = f"attendance_{date_from}_to_{date_to}"
     return send_email(
         to=to,

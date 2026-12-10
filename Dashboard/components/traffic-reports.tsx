@@ -80,7 +80,7 @@ export function TrafficReports({ coverage }: { coverage?: TrafficCoverage | null
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Reports" description="Attendance and reconciliations for Interactive Digital.">
+      <PageHeader title="Work planning report" description="Attendance and reconciliations for Interactive Digital.">
         <ExportOptions formats={["pdf", "csv"]} disabled={!validRange || exporting} onExport={exportReport} />
       </PageHeader>
       <div className="flex flex-wrap items-center gap-3">

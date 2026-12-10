@@ -10,7 +10,7 @@ Auth + auto REST + RLS are all reimplemented here)...
 - **PostgreSQL 16** (self-hosted)
 - **SQLAlchemy 2.0** ORM + **Alembic** migrations
 - **Google ID-token** verification → app-issued **JWT** (access + refresh)
-- Dashboard roles include `employee`, `front_desk`, `traffic`, `hr`, `it`, and `super_admin`.
+- Dashboard roles are `employee`, `front_desk`, `hr`, `it`, and `super_admin`. HR also manages Interactive Digital work planning, schedules, reconciliations, and dated handovers.
 
 ## Layout
 ```

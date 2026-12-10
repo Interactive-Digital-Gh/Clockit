@@ -13,7 +13,6 @@ export default function OverviewPage() {
   if (profileLoading) return null
   if (!profile) return <ProfileLoadError onRetry={retry} />
   if (profile.role === "front_desk") return <TodayView />
-  if (profile.role === "traffic") redirect("/dashboard/traffic")
   if (!ADMIN_ROLES.includes(profile.role)) redirect("/dashboard/today")
 
   return <OverviewView />

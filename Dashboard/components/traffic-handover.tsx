@@ -42,7 +42,7 @@ export function TrafficHandover() {
       const handover = await api.delegateTraffic({ staff_email: email.trim(), start_date: start, end_date: end })
       setHandovers((current) => [...(current ?? []), handover].sort((a, b) => a.start_date.localeCompare(b.start_date)))
       setEmail("")
-      toast.success("Traffic handover scheduled")
+      toast.success("Planning handover scheduled")
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not schedule the handover.")
     } finally {
@@ -56,7 +56,7 @@ export function TrafficHandover() {
     try {
       await api.revokeTrafficDelegation(id)
       setHandovers((current) => current?.filter((item) => item.id !== id) ?? [])
-      toast.success("Traffic handover cancelled")
+      toast.success("Planning handover cancelled")
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not cancel the handover.")
     } finally {
@@ -79,8 +79,8 @@ export function TrafficHandover() {
       </DialogTrigger>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Delegate Traffic duties</DialogTitle>
-          <DialogDescription>Give an ID staff member Traffic access for the dates you choose.</DialogDescription>
+          <DialogTitle>Delegate work planning</DialogTitle>
+          <DialogDescription>Give an Interactive Digital staff member access to work planning for the dates you choose.</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={save}>
           <fieldset disabled={busy} className="grid gap-4">

@@ -73,7 +73,7 @@ export interface AttendanceRecord {
   sessions?: AttendanceSession[]
 }
 
-export type Role = "super_admin" | "it" | "hr" | "front_desk" | "employee" | "traffic"
+export type Role = "super_admin" | "it" | "hr" | "front_desk" | "employee"
 
 export interface AttendanceQrToken {
   expires_in_seconds?: number | null

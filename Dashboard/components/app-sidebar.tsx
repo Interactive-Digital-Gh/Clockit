@@ -46,7 +46,6 @@ const ROLE_LABELS: Record<Role, string> = {
   it: "IT administrator",
   hr: "HR manager",
   front_desk: "Front desk",
-  traffic: "Traffic",
   employee: "Employee",
 }
 
@@ -70,7 +69,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     if (!profile) return []
     const isAdmin = ADMIN_ROLES.includes(profile.role)
     const canViewAll = VIEW_ALL_ROLES.includes(profile.role)
-    const canViewTraffic = profile.role === "traffic" || !!profile.traffic_coverage
+    const canPlanWork = profile.role === "hr" || !!profile.traffic_coverage
 
     const personal: NavItem[] = [
       { href: "/dashboard/today", label: "My day", icon: Home },
@@ -80,11 +79,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     if (isAdmin) main.push({ href: "/dashboard", label: "Overview", icon: LayoutGrid })
     else if (profile.role === "front_desk") main.push({ href: "/dashboard", label: "Front desk", icon: LayoutGrid })
     if (canViewAll) main.push({ href: "/dashboard/attendance", label: "Attendance", icon: Calendar })
-    if (canViewTraffic) {
-      main.push({ href: "/dashboard/traffic", label: "Traffic", icon: Route })
-      main.push({ href: "/dashboard/traffic/schedules", label: "Work schedules", icon: CalendarDays })
+    if (canPlanWork) {
+      main.push({ href: "/dashboard/work-planning", label: "Work planning", icon: Route })
+      main.push({ href: "/dashboard/work-planning/schedules", label: "Work schedules", icon: CalendarDays })
     }
-    if (canViewAll || canViewTraffic) main.push({ href: "/dashboard/reports", label: "Reports", icon: BarChart3 })
+    if (canViewAll || canPlanWork) main.push({ href: "/dashboard/reports", label: "Reports", icon: BarChart3 })
 
     const management: NavItem[] = []
     if (isAdmin) {

@@ -1,4 +1,4 @@
-"""Data scope for Interactive Digital's Traffic workspace."""
+"""Data scope for Interactive Digital's work planning workspace."""
 
 from datetime import date
 from uuid import UUID
@@ -8,7 +8,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import Agency, AttendanceRecord, Employee, Profile, ROLE_TRAFFIC, TrafficDelegation
+from ..models import Agency, AttendanceRecord, Employee, Profile, ROLE_HR, TrafficDelegation
 from ..schemas import TrafficCoverage
 from .attendance import today
 
@@ -56,7 +56,7 @@ def is_eligible_delegate(db: Session, profile: Profile, ids: tuple[UUID, ...]) -
 
 
 def active_coverage(db: Session, profile: Profile) -> TrafficCoverage | None:
-    if profile.role == ROLE_TRAFFIC:
+    if profile.role == ROLE_HR:
         return None
     now = today()
     first, last = db.execute(
@@ -67,19 +67,10 @@ def active_coverage(db: Session, profile: Profile) -> TrafficCoverage | None:
             TrafficDelegation.revoked_at.is_(None),
             TrafficDelegation.start_date <= now,
             TrafficDelegation.end_date >= now,
-            Profile.role == ROLE_TRAFFIC,
+            Profile.role == ROLE_HR,
         )
     ).one()
     if first is None or not is_eligible_delegate(db, profile, get_settings().id_traffic_agency_ids):
         return None
     # All these ranges include today, so their union is continuous.
     return TrafficCoverage(start_date=first, end_date=last)
-
-
-def email_has_traffic_role(db: Session, email: str) -> bool:
-    profile_id = db.scalar(
-        select(Profile.id)
-        .where(func.lower(Profile.email) == email.lower(), Profile.role == ROLE_TRAFFIC)
-        .limit(1)
-    )
-    return profile_id is not None

@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, computed_field, field_validator, model_validator
 
-Role = Literal["super_admin", "it", "hr", "front_desk", "employee", "traffic"]
+Role = Literal["super_admin", "it", "hr", "front_desk", "employee"]
 
 
 class ORMModel(BaseModel):

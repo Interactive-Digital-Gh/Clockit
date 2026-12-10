@@ -20,7 +20,7 @@ import { toast } from "sonner"
 
 import { PageHeader } from "@/components/ui/page-header"
 import { SearchInput } from "@/components/ui/search-input"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label as FieldLabel } from "@/components/ui/label"
@@ -92,10 +92,21 @@ function periodLabel(timeframe: Timeframe, start: Date, short = false): string {
 
 export default function ReportsPage() {
   return (
-    <RequireRole allowed={[...VIEW_ALL_ROLES, "traffic"]} allow={(profile) => !!profile.traffic_coverage}>
-      {(profile) => VIEW_ALL_ROLES.includes(profile.role)
-        ? <ReportsPageContent />
-        : <TrafficReports coverage={profile.traffic_coverage} />}
+    <RequireRole allowed={VIEW_ALL_ROLES} allow={(profile) => !!profile.traffic_coverage}>
+      {(profile) => {
+        if (!VIEW_ALL_ROLES.includes(profile.role)) return <TrafficReports coverage={profile.traffic_coverage} />
+        if (profile.role !== "hr" && !profile.traffic_coverage) return <ReportsPageContent />
+        return (
+          <Tabs defaultValue="attendance" className="gap-4">
+            <TabsList aria-label="Report type">
+              <TabsTrigger value="attendance">Attendance</TabsTrigger>
+              <TabsTrigger value="planning">Work planning</TabsTrigger>
+            </TabsList>
+            <TabsContent value="attendance"><ReportsPageContent /></TabsContent>
+            <TabsContent value="planning"><TrafficReports coverage={profile.traffic_coverage} /></TabsContent>
+          </Tabs>
+        )
+      }}
     </RequireRole>
   )
 }

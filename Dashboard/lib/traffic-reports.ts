@@ -14,5 +14,5 @@ export function initialTrafficReportRange(coverage?: TrafficCoverage | null) {
 
 export async function downloadTrafficReport(from: string, through: string, kind: "pdf" | "csv") {
   const blob = await api.trafficReport(from, through, kind)
-  downloadBlob(blob, `ID-Traffic-${from}-${through}.${kind}`)
+  downloadBlob(blob, `ID-Work-Planning-${from}-${through}.${kind}`)
 }
