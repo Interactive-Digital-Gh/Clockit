@@ -7,6 +7,9 @@ import type { Profile } from "@/lib/types"
 export function useProfile() {
   const [profile, setProfile] = React.useState<Profile | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
+  /** The profile request itself failed (network, server error) — not "no access". */
+  const [failed, setFailed] = React.useState(false)
+  const [attempt, setAttempt] = React.useState(0)
 
   React.useEffect(() => {
     let cancelled = false
@@ -14,10 +17,14 @@ export function useProfile() {
     api
       .me()
       .then((data) => {
-        if (!cancelled) setProfile(data)
+        if (cancelled) return
+        setProfile(data)
+        setFailed(false)
       })
       .catch(() => {
-        if (!cancelled) setProfile(null)
+        if (cancelled) return
+        setProfile(null)
+        setFailed(true)
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false)
@@ -26,7 +33,12 @@ export function useProfile() {
     return () => {
       cancelled = true
     }
+  }, [attempt])
+
+  const retry = React.useCallback(() => {
+    setIsLoading(true)
+    setAttempt((n) => n + 1)
   }, [])
 
-  return { profile, isLoading }
+  return { profile, isLoading, failed, retry }
 }

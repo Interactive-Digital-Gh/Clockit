@@ -1,3 +1,4 @@
+import "@/lib/polyfills"
 import { reportDiagnostic } from "@/lib/client-diagnostics"
 
 window.addEventListener("error", (event) => {

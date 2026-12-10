@@ -52,7 +52,9 @@ async function apiResponse(path: string, options: RequestInit = {}): Promise<Res
 
   if (!res.ok) reportDiagnostic("api_failed", undefined, res.status)
 
-  if (res.status === 401) {
+  // A request that went out with no token is a lost session too, whatever the
+  // API calls it (older API builds answer 403 "Not authenticated").
+  if (res.status === 401 || (res.status === 403 && !token)) {
     clearToken()
     if (typeof window !== "undefined" && window.location.pathname !== "/login") {
       const next = window.location.pathname + window.location.search

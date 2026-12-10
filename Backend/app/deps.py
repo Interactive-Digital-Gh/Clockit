@@ -12,7 +12,9 @@ from .models import Employee, Profile
 from .security import TYPE_ADMIN, TYPE_EMPLOYEE, decode_token
 from .services.traffic import TRAFFIC_EMAIL
 
-bearer = HTTPBearer(auto_error=True)
+# auto_error would answer a missing token with 403; clients only treat 401 as
+# "sign in again", so raise that ourselves in get_principal.
+bearer = HTTPBearer(auto_error=False)
 
 
 @dataclass
@@ -23,9 +25,13 @@ class Principal:
 
 
 def get_principal(
-    creds: HTTPAuthorizationCredentials = Depends(bearer),
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
 ) -> Principal:
+    if creds is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "Not authenticated", headers={"WWW-Authenticate": "Bearer"}
+        )
     payload = decode_token(creds.credentials)
     try:
         subject = UUID(payload["sub"])
