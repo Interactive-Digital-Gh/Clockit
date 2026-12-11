@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from ..database import SessionLocal
 from ..telemetry_models import TelemetryEvent
 
-PAGES = {'/login','/scan','/my-attendance','/traffic','/dashboard','/dashboard/today','/dashboard/me','/dashboard/employees','/dashboard/agencies','/dashboard/attendance','/dashboard/reports','/dashboard/users','/dashboard/qr-code','/dashboard/notifications','/dashboard/work-planning','/dashboard/work-planning/schedules','/dashboard/traffic','/dashboard/traffic/schedules','/kiosk/qr-code'}
+PAGES = {'/login','/scan','/my-attendance','/traffic','/dashboard','/dashboard/today','/dashboard/me','/dashboard/employees','/dashboard/agencies','/dashboard/attendance','/dashboard/reports','/dashboard/users','/dashboard/qr-code','/dashboard/notifications','/dashboard/instrumentation','/dashboard/work-planning','/dashboard/work-planning/schedules','/dashboard/traffic','/dashboard/traffic/schedules','/kiosk/qr-code'}
 PAGES.update('/mobile/' + name for name in ['Home','History','Profile','Login','SignUp','Scanner','Success','Onboarding','EditProfile','Workplace','Security','HelpSupport','NotificationSettings'])
 FEATURES = {'navigation','general','sign_in_google','sign_in_password','clock_in','qr_clock_in','clock_out','attendance','reports','export_csv','export_excel','export_pdf','email_report','employees','agencies','users','qr_management','notifications','work_planning','traffic','issue_report','late_reason','session_refresh','sign_out'}
 ERROR_EVENTS = ('javascript_error','unhandled_rejection','resource_error','render_error','api_failed','action_failed')
@@ -130,11 +130,13 @@ def flush_api_events():
     return store_events(values)
 
 
-def record_api(route: str, status: int, elapsed_ms: int, method: str):
+def record_api(route: str, status: int, elapsed_ms: int, method: str, *, user: tuple[str, str | None] | None = None):
     # Route templates only; ignore polling and instrumentation's own requests.
     if route.startswith(('/telemetry','/health','/openapi','/docs')) or route in ('/attendance/qr/display','/attendance/qr/current') or method == 'OPTIONS':
         return
     value = dict(id=uuid.uuid4(), source='api', event='api_request', session_id=None, flow_id=None, page='other', feature='general', code='ServerError' if status >= 500 else 'unknown', route=safe_route(route), status=status, elapsed_ms=min(max(elapsed_ms,0),3_600_000), device='other', browser='other', build='server', frames=[])
+    if user:
+        value.update(user_key=user[0], user_role=user[1])
     with _api_lock:
         _api_queue.append(value)
         full = len(_api_queue) >= 100

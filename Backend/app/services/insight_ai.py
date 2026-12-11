@@ -21,18 +21,23 @@ things. 4xx may be normal auth/validation. Active time is not proof of friction.
 Small samples and missing telemetry limit conclusions. Never invent causes, trends,
 employee identities or comparisons not supported by the data. If there is no activity,
 say so. Decline unrelated questions and do not imply you changed anything.
+Distinct users count server-verified signed-in work accounts across web and mobile;
+repeat visits count once per selected period. Daily counts cannot be added together.
+Staff/admin counts can overlap if roles changed. Identified counts begin only at
+first_user_event; missing historical identification is unknown, not zero adoption.
+Anonymous kiosk views and failed sign-in attempts are not identified users.
 Keep the answer under 450 words. Avoid Markdown tables and elaborate formatting.
 """
 
 # Explicit field allowlist: no references, build identifiers, frames or session events.
 FIELDS = {
-    'overview': ('api_requests','server_errors','sessions','page_views','error_events','affected_sessions'),
+    'overview': ('api_requests','server_errors','sessions','page_views','error_events','affected_sessions','distinct_users','staff_users','admin_users','first_user_event'),
     'pages': ('page','views','sessions','errors','affected_sessions','average_active_ms'),
     'features': ('feature','sessions','uses','attempts','completed','failed','p95_ms'),
     'flows': ('feature','attempts','completed','failed','incomplete','slow','cancelled'),
     'errors': ('page','feature','event','code','status','device','browser','count','sessions'),
     'api_routes': ('route','requests','server_errors','client_errors','p95_ms'),
-    'trend': ('day','views','errors','server_errors'),
+    'trend': ('day','views','errors','server_errors','users'),
     'devices': ('device','browser','sessions','affected_sessions'),
 }
 

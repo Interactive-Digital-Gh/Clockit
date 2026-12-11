@@ -63,6 +63,10 @@ def report(response: Response, days: int = Query(7, ge=1, le=90), db: Session = 
         func.count().filter(client & error).label('error_events'),
         func.count(distinct(E.session_id)).filter(client & error).label('affected_sessions'),
         func.min(E.created_at).label('first_event'),
+        func.count(distinct(E.user_key)).label('distinct_users'),
+        func.count(distinct(E.user_key)).filter(E.user_role == 'employee').label('staff_users'),
+        func.count(distinct(E.user_key)).filter(E.user_role.in_(['it','hr','super_admin','front_desk'])).label('admin_users'),
+        func.min(E.created_at).filter(E.user_key.is_not(None)).label('first_user_event'),
         func.count().filter(E.source == 'api').label('api_requests'),
         func.count().filter((E.source == 'api') & (E.status >= 500)).label('server_errors'),
     ).where(window))[0]
@@ -108,6 +112,7 @@ def report(response: Response, days: int = Query(7, ge=1, le=90), db: Session = 
     ).where(window,E.source=='api').group_by(E.route).order_by(func.count().filter(E.status >= 500).desc(),func.count().desc()).limit(30))
     trend = rows(db, select(cast(func.timezone('UTC',E.created_at),Date).label('day'),
         func.count().filter(E.event=='page_view').label('views'),
+        func.nullif(func.count(distinct(E.user_key)),0).label('users'),
         func.count().filter(client & error).label('errors'),
         func.count().filter((E.source=='api') & (E.status>=500)).label('server_errors'),
     ).where(window).group_by(cast(func.timezone('UTC',E.created_at),Date)).order_by(cast(func.timezone('UTC',E.created_at),Date)))

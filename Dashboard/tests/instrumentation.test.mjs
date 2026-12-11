@@ -80,3 +80,53 @@ test('same-origin collector enforces size limits and never forwards credentials'
   assert.equal((await proxy.POST(make('http://localhost','x'.repeat(33000)))).status,413)
   assert.equal(r.calls.length,1)
 })
+
+test('navigation into and out of System insights keeps matched outcomes', async () => {
+  const r=runtime(), client=r.load('lib/client-diagnostics.ts')
+  r.globals.window.location.pathname='/dashboard'
+  client.trackNavigation('/dashboard/instrumentation?private=secret')
+  r.globals.window.location.pathname='/dashboard/instrumentation'
+  client.recordPage('/dashboard/instrumentation')
+  client.trackNavigation('/dashboard/reports')
+  r.globals.window.location.pathname='/dashboard/reports'
+  // Page-exit cleanup can run after the browser location has already changed.
+  client.emitTelemetry('page_exit',{page:'/dashboard/instrumentation',duration:250})
+  client.recordPage('/dashboard/reports')
+  await client.flushTelemetry()
+  const events=r.calls.flatMap(call=>JSON.parse(call.body).events)
+  const actions=events.filter(event=>event.feature==='navigation')
+  assert.equal(actions.length,4)
+  const flows=new Set(actions.map(event=>event.flow_id))
+  assert.equal(flows.size,2)
+  for (const flow of flows) {
+    const pair=actions.filter(event=>event.flow_id===flow)
+    assert.deepEqual(pair.map(event=>event.event),['action_started','action_success'])
+    assert.equal(pair[0].page,pair[1].page)
+  }
+  assert.equal(actions[0].page,'/dashboard/instrumentation')
+  assert.equal(events.filter(event=>event.page==='/dashboard/instrumentation' && event.event==='page_view').length,1)
+  assert.equal(events.filter(event=>event.page==='/dashboard/instrumentation' && event.event==='page_exit').length,1)
+  assert(!JSON.stringify(events).includes('secret'))
+  assert.equal([...r.timers.values()].filter(timer=>timer.ms===30000).length,0)
+})
+
+test('System insights records page errors and cancelled navigation without instrumenting report calls', async () => {
+  const r=runtime(), client=r.load('lib/client-diagnostics.ts'), contract=r.load('lib/telemetry-contract.ts')
+  r.globals.window.location.pathname='/dashboard/instrumentation'
+  client.recordPage('/dashboard/instrumentation')
+  client.reportDiagnostic('render_error',new Error('private AI question'))
+  client.trackNavigation('/dashboard/reports')
+  client.trackNavigation('/dashboard/employees')
+  r.globals.window.location.pathname='/dashboard/employees'
+  client.recordPage('/dashboard/employees')
+  await client.flushTelemetry()
+  const events=r.calls.flatMap(call=>JSON.parse(call.body).events)
+  assert.equal(events.filter(event=>event.event==='render_error' && event.page==='/dashboard/instrumentation').length,1)
+  assert.equal(events.filter(event=>event.event==='action_started').length,2)
+  assert.equal(events.filter(event=>event.event==='action_cancelled').length,1)
+  assert.equal(events.filter(event=>event.event==='action_success').length,1)
+  assert(!JSON.stringify(events).includes('private AI question'))
+  for (const endpoint of ['/telemetry/events','/telemetry/report?days=7','/telemetry/sessions/example','/telemetry/insights']) {
+    assert.equal(contract.apiFeature(endpoint),undefined)
+  }
+})

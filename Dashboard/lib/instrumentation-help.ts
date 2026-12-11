@@ -60,6 +60,7 @@ export const INSIGHT_COLUMNS = {
 } satisfies Record<string, InsightColumn[]>
 
 export const METRIC_HELP: Record<string, string> = {
+  "Distinct signed-in users": "Different authenticated work accounts with observed API activity in the selected period. Repeat visits, browsers, and web/mobile use of the same work email count once. Staff means the employee role; administrators includes IT, HR, super administrators and front desk. Role changes can make those subtotals overlap. This measures accounts, not verified individual humans. Anonymous visitors and kiosk views are excluded. Older anonymous visits cannot be identified; a dash means no identified activity has been received.",
   "Observed sessions": "Anonymous visits with recorded website or mobile activity in the selected period. A session usually continues through page changes and reloads and resets after 30 minutes of inactivity. One person can have many sessions, so this is not a count of employees.",
   "Sessions with errors": "Visits with at least one recorded error divided by all observed visits, multiplied by 100. For example, 10% means 1 in 10 observed visits encountered an error. Repeated errors in the same visit do not increase this percentage.",
   "Possibly incomplete actions": "Actions that started more than 2 minutes ago without a recorded success, failure or cancellation. Someone may have left the page or lost connection, so this suggests where to investigate; it does not prove the system got stuck.",
@@ -67,7 +68,7 @@ export const METRIC_HELP: Record<string, string> = {
 }
 
 export const SECTION_HELP = {
-  daily: "See when usage or problems increased. Blue counts page views, red counts client error events, and orange counts server failures. The lines use different kinds of counts, not percentages. Dates are grouped in UTC (the same clock as Ghana).",
+  daily: "See when usage or problems increased. Blue counts page views, red counts client error events, orange counts server failures, and green counts distinct signed-in users per day. Daily user counts cannot be added together to get the period total. Gaps in the green line mean no identified activity was received. The lines use different kinds of counts, not percentages. Dates are grouped in UTC (the same clock as Ghana).",
   features: "See which features were used across the most visits, and whether recorded actions succeeded. Sessions, views and attempts measure different things; use the question marks to compare them correctly.",
   flows: "Look for tasks with failures, missing outcomes or long waits. These are investigation leads. A slow action can still complete, and someone leaving the app is not necessarily stuck.",
   pages: "See where people spent time and which screens reported errors. Compare affected visits with total visits before deciding a busy page is unusually problematic.",

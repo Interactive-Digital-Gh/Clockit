@@ -19,8 +19,7 @@ export default async function LoginPage({
         <ClockitLogo className="lg:hidden" />
         <LoginForm
           redirectTo={redirectTo}
-          heading={redirectTo?.startsWith("/scan") ? "Sign in to clock in" : "Sign in to Clockit"}
-          className="mt-[54px] flex-1 lg:mt-0 lg:flex-none"
+          className="mt-[46px] flex-1 lg:mt-0 lg:flex-none"
         />
       </div>
     </div>

@@ -27,12 +27,13 @@ class QrAttendanceTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             AttendanceQrSettingsUpdate.model_validate({})
 
-    def invoke_clock_in(self, endpoint, token):
+    def invoke_clock_in(self, endpoint, token, db=None):
+        db = db if db is not None else MagicMock()
         employee = SimpleNamespace(id="employee", agency=None)
         request = SimpleNamespace(headers={}, client=SimpleNamespace(host="203.0.113.1"))
         if endpoint == routes.clock_in:
-            return endpoint(ClockInRequest(qr_token=token), request, MagicMock(), employee)
-        return endpoint(ClockInRequest(qr_token=token), request, MagicMock(), SimpleNamespace())
+            return endpoint(ClockInRequest(qr_token=token), request, db, employee)
+        return endpoint(ClockInRequest(qr_token=token), request, db, SimpleNamespace())
 
     def test_valid_qr_is_onsite_without_gps_or_agency(self):
         for endpoint in [routes.clock_in, routes.my_clock_in_as_profile]:
@@ -48,6 +49,25 @@ class QrAttendanceTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as result:
                     self.invoke_clock_in(endpoint, 'expired')
                 self.assertEqual(result.exception.status_code, 409)
+                save.assert_not_called()
+
+    def test_scan_at_rotation_boundary_then_sign_in_rejects_old_token(self):
+        created=datetime(2026,12,11,8,0,0,tzinfo=timezone.utc)
+        old=SimpleNamespace(token='before-rotation',created_at=created)
+        for endpoint in [routes.clock_in,routes.my_clock_in_as_profile]:
+            db=MagicMock()
+            db.scalar.return_value=SimpleNamespace(rotation_seconds=30)
+            with self.subTest(endpoint=endpoint.__name__), patch.object(routes,'datetime') as clock, patch.object(routes,'_current_qr',return_value=old), patch.object(routes,'_mint_qr_token',return_value='after-rotation'), patch.object(routes.svc,'get_or_create_employee_for_profile',return_value=SimpleNamespace(id='employee',agency=None)), patch.object(routes.svc,'clock_in') as save:
+                # The scan happens 100ms before expiry. Sign-in finishes 100ms after.
+                clock.now.return_value=created+timedelta(seconds=29,milliseconds=900)
+                self.assertIs(routes._current_qr_autorotate(db),old)
+                db.add.assert_not_called()
+                clock.now.return_value=created+timedelta(seconds=30,milliseconds=100)
+                with self.assertRaises(HTTPException) as result:
+                    self.invoke_clock_in(endpoint,'before-rotation',db=db)
+                self.assertEqual(result.exception.status_code,409)
+                self.assertIn('expired',result.exception.detail)
+                self.assertIn('scan the current code at the front desk',result.exception.detail)
                 save.assert_not_called()
 
     def test_manual_without_location_stays_remote(self):

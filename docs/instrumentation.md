@@ -5,7 +5,7 @@ IT and super administrators can open **Management → System insights** at
 and anonymous session-trail endpoints; HR and employee roles cannot read them.
 
 The report covers 7, 30 or 90 days: anonymous sessions and affected-session rate,
-page views and active time, feature use, action outcomes, possible stalled flows,
+distinct authenticated work accounts (including staff/admin breakdown and daily counts), page views and active time, feature use, action outcomes, possible stalled flows,
 client error groups by browser/device/build, and API response latency and 4xx/5xx
 outcomes. It does not infer that a person is stuck simply because they left.
 An incomplete flow is a started action with no observed terminal outcome after
@@ -22,7 +22,7 @@ Superseded navigation is recorded as cancelled. Session trails are capped at
 - Mobile instrumentation records allowlisted screens, API actions and JavaScript
   errors while preserving the native error handler. Mobile UI data requires an
   updated app installation. Native OS crashes are outside this capture.
-- Server instrumentation records only route templates, status and response time.
+- Server instrumentation records route templates, status, response time and a server-verified account pseudonym/role after authentication.
   It covers web and mobile API traffic, excludes telemetry itself, health checks,
   preflight requests and kiosk/scanner QR polling. The server buffers at most 500
   events and flushes every five seconds or after 100 events, plus on shutdown.
@@ -36,7 +36,7 @@ must not prevent sign-in, clock-in, or other product actions.
 
 ## Data boundaries and operations
 
-No account IDs, names, email addresses, form text, passwords, auth tokens, QR
+No raw account IDs, names, email addresses, form text, passwords, auth tokens, QR
 query values, coordinates, IP addresses or request/response bodies are stored.
 Page names, features, categories and screen names use allowlists. Request route
 parameters become `{id}`. Only bundled asset positions can enter stack metadata.
@@ -46,6 +46,23 @@ public for pre-login and native errors, size-limited and rate-limited. Client
 reports are observational and can be forged, blocked or lost; they are not an
 audit log, security record or complete census. Rate-limit keys are ephemeral,
 hashed network identifiers and never written to the telemetry table.
+
+Distinct users are derived only from authenticated API activity, never from a
+client-provided identifier or anonymous session. The server computes a keyed
+HMAC from the normalised work email (falling back to the account type and ID
+when email is absent). Web Profiles and mobile Employees with the same work
+email count once. The HMAC uses the backend signing secret with a telemetry
+purpose prefix; rotating that secret changes the pseudonyms. Changing a work
+email can split that account's count. Shared accounts still count as one account,
+not several humans. Names, raw emails and pseudonyms are not included in reports,
+trails, or AI input; only aggregate counts and first identified activity time are.
+Staff means the employee role; administrators includes IT, HR, super_admin and
+front_desk. Role changes may cause subtotals to overlap. Period totals deduplicate
+across days; daily totals must not be summed. Anonymous kiosk views and failed
+sign-ins do not count as identified users. Older events remain unidentified.
+Migration `0023_telemetry_distinct_users` adds nullable columns and an index; no
+historical backfill is performed. Mobile API usage is counted without requiring
+an app release, although mobile screen telemetry still needs the updated app.
 
 Events have a 90-day retention window with cleanup at most hourly while the
 capture worker runs. Report queries also enforce the retention window. Only

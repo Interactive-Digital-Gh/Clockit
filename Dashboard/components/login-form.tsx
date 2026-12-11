@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
 import { api, ApiError } from "@/lib/api"
 import { toast } from "sonner"
-import { Eye, EyeOff, Loader2 } from "lucide-react"
+import { ChevronDown, Eye, EyeOff, Loader2, LockKeyhole } from "lucide-react"
 
 import { reportDiagnostic } from "@/lib/client-diagnostics"
 
@@ -34,7 +34,6 @@ interface LoginFormProps extends React.ComponentPropsWithoutRef<"form"> {
   /** Where to land after a successful sign-in — e.g. a QR scan link (/scan?t=...)
    * that redirected here to authenticate first. Defaults to the dashboard home. */
   redirectTo?: string
-  heading?: string
 }
 
 /** The address inside a Google ID token, to name the account that was turned away. */
@@ -58,12 +57,13 @@ const primaryButton =
 // - Password: for profiles that had a password set via /dashboard/users →
 //   POST /auth/login/password. Independent of Google.
 // - Google (production path): GIS button → ID token → POST /auth/google/admin.
-export function LoginForm({ className, redirectTo, heading = "Sign in to Clockit", ...props }: LoginFormProps) {
+export function LoginForm({ className, redirectTo, ...props }: LoginFormProps) {
   const router = useRouter()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [googleStatus, setGoogleStatus] = useState<"loading" | "ready" | "error">("loading")
   /** A Google account the server turned away: who it was and why. */
   const [rejected, setRejected] = useState<{ email: string | null; reason: string } | null>(null)
   const googleButtonRef = useRef<HTMLDivElement>(null)
@@ -109,14 +109,15 @@ export function LoginForm({ className, redirectTo, heading = "Sign in to Clockit
       shape: "pill",
       logo_alignment: "center",
     })
+    setGoogleStatus("ready")
   }, [finishLogin])
 
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (rejected || !email || !password) return
+    if (isLoading || rejected || !email.trim() || !password) return
     setIsLoading(true)
     try {
-      await api.passwordLogin(email, password)
+      await api.passwordLogin(email.trim(), password)
       finishLogin()
     } catch (error: unknown) {
       const message =
@@ -130,121 +131,60 @@ export function LoginForm({ className, redirectTo, heading = "Sign in to Clockit
     }
   }
 
-  const title = (
-    <h1 className="max-w-[9ch] font-heading lg:max-w-none text-[32px] leading-10 font-bold tracking-[-0.5px] text-ink">{heading}</h1>
-  )
-  const help = (
-    <p className="text-center text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary lg:text-left">
-      Trouble signing in? Contact HR.<span className="max-lg:hidden"> Admins sign in here too and see their dashboard after.</span>
-    </p>
-  )
-
   return (
     <form onSubmit={handlePasswordLogin} className={cn("flex flex-col", className)} {...props}>
-      {GOOGLE_CLIENT_ID && (
-        <Script src="https://accounts.google.com/gsi/client" onReady={initGoogle} />
-      )}
-
-      {rejected && (
-        <>
-          {title}
-          <p role="alert" className="mt-3 max-w-[330px] text-base leading-6 text-danger-text">
-            {rejected.email ? `${rejected.email} can’t be used here.` : "That Google account can’t be used here."}{" "}
-            {rejected.reason} Sign in with your work Google account instead.
+      {GOOGLE_CLIENT_ID && <Script src="https://accounts.google.com/gsi/client" onReady={initGoogle} onError={() => setGoogleStatus("error")} />}
+      <section aria-label="Google sign-in" className="rounded-[28px] bg-brand px-6 py-7 text-white shadow-[0_16px_42px_rgba(27,61,116,0.1)] sm:px-8 sm:py-9">
+        <p className="text-[10px] font-semibold tracking-[1.6px] text-white/80">YOUR WORK ACCOUNT</p>
+        <h1 className="mt-6 max-w-[10ch] font-heading text-[37px] leading-[1.14] font-semibold tracking-[-1.3px] sm:text-[43px]">Sign in<br />with Google.</h1>
+        <p className="mt-[18px] text-[15px] leading-[1.65] text-white/80">Use the Google account linked to your <strong className="font-semibold text-white">official work email.</strong></p>
+        {rejected && <div className="mt-6 space-y-4">
+          <p role="alert" className="rounded-xl bg-white p-4 text-sm leading-6 text-danger-text">
+            {rejected.email ? `${rejected.email} can’t be used here.` : "That Google account can’t be used here."}{" "}{rejected.reason} Choose your official work Google account instead.
           </p>
-          <div className="mt-auto flex flex-col gap-[13px] pt-10 lg:mt-0">
-            <button type="button" className={primaryButton} onClick={() => setRejected(null)}>
-              Use another account
-            </button>
-            {help}
+          <button type="button" className="flex min-h-11 w-full items-center justify-center rounded-full bg-white px-4 text-sm font-semibold text-brand outline-none focus-visible:ring-3 focus-visible:ring-white/60" onClick={() => setRejected(null)}>Use another account</button>
+        </div>}
+        {/* Keep Google's rendered button mounted when recovering from a rejected account. */}
+        <div className={cn("mt-[30px]", rejected && "hidden")}>
+          <div className="flex min-h-11 w-full justify-center" ref={googleButtonRef} inert={isLoading} aria-busy={isLoading} />
+          {(!GOOGLE_CLIENT_ID || googleStatus === "error") && <p role="alert" className="mt-2 text-sm leading-6 text-white/90">
+            {GOOGLE_CLIENT_ID ? "Google sign-in couldn’t load. Check your connection and reload this page." : "Google sign-in is temporarily unavailable. Please contact HR or IT."}
+          </p>}
+          {GOOGLE_CLIENT_ID && googleStatus === "loading" && <p role="status" className="flex items-center justify-center gap-2 text-sm text-white/90"><Loader2 aria-hidden="true" className="size-4 animate-spin" />Loading Google sign-in…</p>}
+          {isLoading && <p role="status" className="mt-3 flex items-center justify-center gap-2 text-sm text-white/90"><Loader2 aria-hidden="true" className="size-4 animate-spin" />Signing in…</p>}
+        </div>
+        <p className="mt-[18px] flex items-center gap-2 text-[11px] leading-5 text-white/85"><LockKeyhole aria-hidden="true" className="size-3.5 shrink-0" />No separate Clockit password needed.</p>
+      </section>
+      <p className="mx-2 mt-[18px] text-xs leading-[1.65] text-ink-tertiary">
+        On Google’s account chooser, select your work account rather than a personal account.
+        {redirectTo?.startsWith("/scan") && " After sign-in, you’ll return to clock in."}
+      </p>
+      <details className={cn("group mt-7 border-t border-line pt-4", rejected && "hidden")}>
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded text-[13px] font-semibold text-ink-tertiary outline-none focus-visible:ring-3 focus-visible:ring-ring/40 [&::-webkit-details-marker]:hidden">
+          Sign in manually<ChevronDown aria-hidden="true" className="size-4 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="pb-2 pt-3">
+          <p className="text-xs leading-5 text-ink-tertiary">For administrators with a configured Clockit password. Employees should use Google above.</p>
+          <div className="mt-5 flex flex-col gap-2">
+            <label htmlFor="email" className={fieldLabel}>Work email</label>
+            <Input id="email" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" value={email} onChange={(event) => setEmail(event.target.value)} className={fieldInput} disabled={isLoading} />
           </div>
-        </>
-      )}
-
-      {/* Stays mounted while an account is rejected so Google's button survives the round trip. */}
-      {/* Phones lead with the password form; from lg up Google comes first, so every block carries its place. */}
-      <div className={cn("flex flex-1 flex-col", rejected && "hidden")}>
-        {title}
-        <p className="mt-3 max-w-[330px] text-base leading-6 text-ink-secondary lg:mt-5 lg:max-w-none">
-          <span className="lg:hidden">Use your work email or Google account. This browser remembers you for 90 days.</span>
-          <span className="max-lg:hidden">Use your work account.</span>
-        </p>
-
-        <div className="mt-6 flex flex-col gap-2 lg:order-3">
-          <label htmlFor="email" className={fieldLabel}>Work email</label>
-          <Input
-            id="email"
-            type="email"
-            inputMode="email"
-            autoComplete="email"
-            autoCapitalize="none"
-            autoCorrect="off"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className={fieldInput}
-          />
-        </div>
-        <div className="mt-3 flex flex-col gap-2 lg:order-4">
-          <label htmlFor="password" className={fieldLabel}>Password</label>
-          <div className="relative">
-            <Input
-              id="password"
-              type={showPassword ? "text" : "password"}
-              autoComplete="current-password"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className={cn(fieldInput, "pr-13")}
-            />
-            <button
-              type="button"
-              aria-label={showPassword ? "Hide password" : "Show password"}
-              aria-controls="password"
-              className="absolute inset-y-0 right-0 flex w-13 cursor-pointer items-center justify-center rounded-r-xl text-ink-tertiary hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-              onClick={() => setShowPassword((visible) => !visible)}
-            >
-              {showPassword ? (
-                <EyeOff aria-hidden="true" className="size-[18px]" />
-              ) : (
-                <Eye aria-hidden="true" className="size-[18px]" />
-              )}
-            </button>
+          <div className="mt-4 flex flex-col gap-2">
+            <label htmlFor="password" className={fieldLabel}>Clockit password</label>
+            <div className="relative">
+              <Input id="password" type={showPassword ? "text" : "password"} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={password} onChange={(event) => setPassword(event.target.value)} className={cn(fieldInput, "pr-13")} disabled={isLoading} />
+              <button type="button" aria-label={showPassword ? "Hide password" : "Show password"} aria-controls="password" className="absolute inset-y-0 right-0 flex w-13 cursor-pointer items-center justify-center rounded-r-xl text-ink-tertiary outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setShowPassword((visible) => !visible)} disabled={isLoading}>
+                {showPassword ? <EyeOff aria-hidden="true" className="size-[18px]" /> : <Eye aria-hidden="true" className="size-[18px]" />}
+              </button>
+            </div>
           </div>
+          <button type="button" className="mt-3 flex min-h-11 cursor-pointer items-center rounded text-[13px] font-semibold text-brand outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40" onClick={() => toast.info("Passwords are reset by an administrator. Ask HR or IT to set a new one for you.")}>Forgot password?</button>
+          <button type="submit" className={cn(primaryButton, "mt-3")} disabled={isLoading || !email.trim() || !password}>
+            {isLoading ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />Signing in…</> : "Sign in manually"}
+          </button>
         </div>
-        <button
-          type="button"
-          className="mt-2 cursor-pointer self-end rounded lg:order-5 lg:mt-3 text-[13px] leading-[18px] font-semibold tracking-[0.1px] text-brand outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40"
-          onClick={() => toast.info("Passwords are reset by an administrator. Ask HR or IT to set a new one for you.")}
-        >
-          Forgot password?
-        </button>
-
-        <button type="submit" className={cn(primaryButton, "mt-4 lg:order-6 lg:mt-6")} disabled={isLoading}>
-          {isLoading ? (
-            <>
-              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
-              Signing in…
-            </>
-          ) : (
-            "Sign in"
-          )}
-        </button>
-
-        <div className="mt-[22px] flex items-center gap-3 lg:order-2 lg:mt-6 text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
-          <span className="h-px flex-1 bg-line" />
-          or
-          <span className="h-px flex-1 bg-line" />
-        </div>
-
-        <div className="mt-4 flex min-h-11 justify-center lg:order-1 lg:mt-9" ref={googleButtonRef}>
-          {!GOOGLE_CLIENT_ID && (
-            <p className="self-center text-sm text-ink-tertiary">Google sign-in isn&apos;t configured yet.</p>
-          )}
-        </div>
-        <div className="mt-[13px] lg:order-7 lg:mt-6">{help}</div>
-      </div>
+      </details>
+      <p className="mt-auto pt-8 text-center text-[11px] leading-5 text-ink-tertiary lg:mt-0">Need help signing in? <span className="font-semibold text-brand">Contact HR or IT.</span></p>
     </form>
   )
 }

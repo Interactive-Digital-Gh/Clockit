@@ -229,14 +229,14 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
       <ClockDial muted>
         <p className="mt-[60px] flex items-center gap-1.5 rounded-full bg-danger-bg py-[5px] pr-3 pl-2.5 text-[13px] leading-[18px] tracking-[0.1px] text-danger-text">
           <span aria-hidden="true" className="size-2 rounded-full bg-alert" />
-          Code not valid
+          Code expired
         </p>
         <p className="mt-9 text-5xl leading-none font-extralight tracking-[-1.44px] text-[#a0a0a8]">Scan again</p>
         <p className="mt-[29px] text-[13px] leading-[18px] tracking-[0.1px] text-[#a0a0a8]">at reception</p>
       </ClockDial>
     )
-    title = <span className="text-danger-text">That code didn’t work</span>
-    detail = "Codes refresh every few minutes. Scan the live one at reception."
+    title = <span className="text-danger-text">This QR code has expired</span>
+    detail = <span role="alert">Scan the current QR code on the kiosk at reception, then tap Clock in. Refreshing this page won’t renew the code.</span>
     action = (
       <div className="grid gap-3">
         <Link href="/scan" className={primaryAction}>Go to clock-in</Link>

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -11,6 +11,7 @@ from .database import get_db
 from .models import Employee, Profile
 from .security import TYPE_ADMIN, TYPE_EMPLOYEE, decode_token
 from .services.traffic import TRAFFIC_EMAIL
+from .services.telemetry_identity import attach_identity
 
 # auto_error would answer a missing token with 403; clients only treat 401 as
 # "sign in again", so raise that ourselves in get_principal.
@@ -25,6 +26,7 @@ class Principal:
 
 
 def get_principal(
+    request: Request,
     creds: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
 ) -> Principal:
@@ -43,12 +45,14 @@ def get_principal(
         emp = db.get(Employee, subject)
         if not emp or not emp.is_active:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Employee not found or inactive")
+        attach_identity(request, emp, TYPE_EMPLOYEE)
         return Principal(type=TYPE_EMPLOYEE, employee=emp)
 
     if token_type == TYPE_ADMIN:
         prof = db.get(Profile, subject)
         if not prof:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Profile not found")
+        attach_identity(request, prof, TYPE_ADMIN)
         return Principal(type=TYPE_ADMIN, profile=prof)
 
     raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown token type")

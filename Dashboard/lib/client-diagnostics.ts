@@ -46,7 +46,9 @@ export async function flushTelemetry() {
 
 export function emitTelemetry(event: DiagnosticEvent, options: { feature?: TelemetryFeature; flow?: string; error?: unknown; status?: number; duration?: number; route?: string; page?: string } = {}) {
   try {
-    if (typeof window === "undefined" || window.location.pathname === "/dashboard/instrumentation") return
+    // Track this page like any other. Telemetry API calls are excluded at
+    // apiFeature/record_api, so page-level suppression would only break flows.
+    if (typeof window === "undefined") return
     const minute = Math.floor(Date.now() / 60_000)
     if (minute !== budget.minute) budget = { minute, count: 0 }
     if (++budget.count > 180 || queue.length >= 100) return

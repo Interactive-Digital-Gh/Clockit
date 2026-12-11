@@ -17,7 +17,7 @@ from app.services import insight_ai
 
 def sample():
     return dict(days=7, generated_at=datetime.now(timezone.utc), capture_enabled=True,
-                overview=dict(sessions=10, affected_sessions=2, email='private@example.test'),
+                overview=dict(sessions=10, affected_sessions=2, distinct_users=4, staff_users=3, admin_users=1, first_user_event='2026-12-11T09:00:00Z', email='private@example.test', user_key='private-user-code'),
                 pages=[],features=[],flows=[],api_routes=[],trend=[],devices=[],
                 errors=[dict(page='/scan', count=2, reference='private-reference', frames=['secret'], build='private-build')])
 
@@ -32,9 +32,10 @@ class InsightAiTests(unittest.TestCase):
         with patch.object(insight_ai.requests, 'post', return_value=response) as post:
             result = insight_ai.explain(sample(), 'Explain these counts', self.settings)
         payload = post.call_args.kwargs['json']
-        for private in ['private@example.test','private-reference','private-build','frames','secret-test-key']:
+        for private in ['private@example.test','private-reference','private-build','frames','secret-test-key','private-user-code']:
             self.assertNotIn(private, str(payload))
         self.assertFalse(payload['store'])
+        self.assertIn('\"distinct_users\":4',payload['input'])
         self.assertEqual(payload['max_output_tokens'],2000)
         self.assertIn('Two of ten', result['answer'])
         self.assertEqual(post.call_args.args[0],'https://api.openai.com/v1/responses')

@@ -30,6 +30,12 @@ class TelemetryPrivacyTests(unittest.TestCase):
         self.assertEqual(safe['frames'],['/_next/static/chunks/abc.js:3:20'])
         self.assertNotIn('secret',str(safe));self.assertNotIn('private@example.test',str(safe))
 
+    def test_system_insights_events_keep_page_label_and_redact_details(self):
+        raw=event();raw.update(page='/dashboard/instrumentation',event='action_success',feature='navigation',flow_id=str(uuid4()),question='private AI question',answer='private AI answer')
+        safe=telemetry.ClientEvent.model_validate(raw).model_dump(mode='json')
+        self.assertEqual(safe['page'],'/dashboard/instrumentation')
+        self.assertNotIn('private AI',str(safe))
+
     def test_rate_budget_is_bounded(self):
         limiter=telemetry.IngestLimiter()
         self.assertTrue(all(limiter.allow('one') for _ in range(120)))
@@ -39,7 +45,7 @@ class TelemetryPrivacyTests(unittest.TestCase):
 
     def test_telemetry_and_polling_dont_record_themselves(self):
         with patch.object(telemetry,'store_events') as save:
-            for route in ['/health','/telemetry/report','/attendance/qr/display','/attendance/qr/current']:telemetry.record_api(route,200,10,'GET')
+            for route in ['/health','/telemetry/events','/telemetry/report','/telemetry/insights','/telemetry/sessions/example','/attendance/qr/display','/attendance/qr/current']:telemetry.record_api(route,200,10,'GET')
             save.assert_not_called()
             telemetry.record_api('/employees/{employee_id}',500,20,'PATCH')
             telemetry.flush_api_events()
@@ -128,3 +134,30 @@ class TelemetryPostgresTests(unittest.TestCase):
         self.db.add(E(**raw));self.db.commit()
         self.assertTrue(telemetry.store_events([telemetry.ClientEvent.model_validate(event()).model_dump()]))
         self.assertEqual(self.db.scalar(select(func.count()).select_from(E)),1)
+
+    def test_distinct_users_deduplicate_visits_days_and_account_roles(self):
+        from app.services.telemetry_identity import attach_identity
+        from starlette.requests import Request
+        def actor(email,role):
+            req=Request({'type':'http','headers':[]})
+            attach_identity(req,SimpleNamespace(id=uuid4(),email=email,role=role),'admin')
+            return req.state.telemetry_user
+        staff=actor('staff@example.test','employee');admin=actor('it@example.test','it')
+        yesterday=datetime.now(timezone.utc)-timedelta(days=1)
+        anonymous=telemetry.ClientEvent.model_validate(event()).model_dump()
+        anonymous['created_at']=yesterday-timedelta(days=1)
+        self.db.add(E(**anonymous));self.db.commit()
+        for user in [staff,staff,staff,admin]:telemetry.record_api('/profiles/me',200,10,'GET',user=user)
+        telemetry.flush_api_events()
+        older=telemetry.ClientEvent.model_validate(event()).model_dump()
+        older.update(source='api',event='api_request',user_key=staff[0],user_role='employee',created_at=yesterday)
+        self.db.add(E(**older));self.db.commit()
+        self.assertEqual(self.post([dict(event(),user_key='fake',user_role='employee')]).status_code,204)
+        response=self.client.get('/telemetry/report');self.assertEqual(response.status_code,200,response.text)
+        data=response.json();overview=data['overview']
+        self.assertEqual(overview['distinct_users'],2)
+        self.assertEqual(overview['staff_users'],1);self.assertEqual(overview['admin_users'],1)
+        self.assertIsNotNone(overview['first_user_event'])
+        self.assertEqual([r['users'] for r in data['trend']],[None,1,2])
+        self.assertNotIn(staff[0],response.text);self.assertNotIn('staff@example.test',response.text)
+        self.assertNotIn('user_key',response.text)
