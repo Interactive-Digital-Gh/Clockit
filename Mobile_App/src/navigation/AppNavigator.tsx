@@ -24,7 +24,7 @@ export type RootStackParamList = {
   SignUp: { name: string; email: string; method: 'google' | 'password' };
   Main: undefined;
   Scanner: undefined;
-  Success: { clockInTime: string };
+  Success: { clockInTime: string; notePending?: boolean };
 };
 
 export type MainTabParamList = {

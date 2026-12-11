@@ -20,7 +20,7 @@ export function useMyAttendance(limit = 90) {
   const [now, setNow] = React.useState<Date | null>(null)
 
   const load = React.useCallback(
-    () => Promise.all([api.myToday(), api.myAttendance(limit), api.mySchedule()]),
+    () => Promise.all([api.myToday(), api.myAttendance(limit), api.mySchedule().catch(() => null)]),
     [limit]
   )
 
@@ -61,17 +61,18 @@ export function useMyAttendance(limit = 90) {
 
   const modeToday = now ? effectiveMode(plan, dateKey(now)) : undefined
 
+  const applyClockRecord = React.useCallback((record: AttendanceRecord) => {
+    setToday(record)
+    setRecords(current => [record, ...current.filter(entry => entry.id !== record.id)].slice(0, limit))
+  }, [limit])
+
   const clockIn = React.useCallback(
     async () => {
       setWorking(true)
       try {
         const mode = effectiveMode(plan, dateKey(new Date()))
-        if (mode === "office") {
-          toast.info("Scan the code at reception to clock in.")
-          return
-        }
-        await api.myClockIn(mode === "remote" ? {} : await getLocation())
-        await refresh()
+        const record = await api.myClockIn(mode === "remote" ? {} : await getLocation())
+        applyClockRecord(record)
         toast.success("Clocked in")
       } catch (error: unknown) {
         toast.error(error instanceof ApiError ? error.message : "Could not clock in — try again.")
@@ -79,14 +80,13 @@ export function useMyAttendance(limit = 90) {
         setWorking(false)
       }
     },
-    [plan, refresh]
+    [plan, applyClockRecord]
   )
 
   const clockOut = React.useCallback(async () => {
     setWorking(true)
     try {
-      await api.myClockOut()
-      await refresh()
+      applyClockRecord(await api.myClockOut())
       toast.success("Clocked out")
     } catch (error: unknown) {
       if (error instanceof ApiError && error.status === 409) {
@@ -98,12 +98,17 @@ export function useMyAttendance(limit = 90) {
     } finally {
       setWorking(false)
     }
-  }, [refresh])
+  }, [applyClockRecord, refresh])
 
   function applyLateReason(recordId: string, reason: string) {
     setToday(current => current?.id === recordId ? { ...current, late_reason: reason } : current)
     setRecords(current => current.map(record => record.id === recordId ? { ...record, late_reason: reason } : record))
   }
 
-  return { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, plan, modeToday, agency: plan?.agency ?? null }
+  function applyWorkLocationNote(recordId: string, note: string | null) {
+    setToday(current => current?.id === recordId ? { ...current, work_location_note: note } : current)
+    setRecords(current => current.map(record => record.id === recordId ? { ...record, work_location_note: note } : record))
+  }
+
+  return { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, applyWorkLocationNote, plan, modeToday, agency: plan?.agency ?? null }
 }

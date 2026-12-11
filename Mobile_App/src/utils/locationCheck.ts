@@ -12,6 +12,7 @@ export interface DeviceLocation {
  * permission is denied, location services are off, or the read fails.
  */
 export async function getDeviceLocation(): Promise<DeviceLocation | null> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const { status } = await Location.getForegroundPermissionsAsync();
     if (status !== Location.PermissionStatus.GRANTED) {
@@ -19,9 +20,11 @@ export async function getDeviceLocation(): Promise<DeviceLocation | null> {
       if (requested !== Location.PermissionStatus.GRANTED) return null;
     }
 
-    const position = await Location.getCurrentPositionAsync({
-      accuracy: Location.Accuracy.Balanced,
-    });
+    const position = await Promise.race([
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      new Promise<null>((resolve) => { timeout = setTimeout(() => resolve(null), 5000); }),
+    ]);
+    if (!position) return null;
     return {
       latitude: position.coords.latitude,
       longitude: position.coords.longitude,
@@ -29,6 +32,8 @@ export async function getDeviceLocation(): Promise<DeviceLocation | null> {
     };
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

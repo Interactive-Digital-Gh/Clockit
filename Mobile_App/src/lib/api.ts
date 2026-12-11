@@ -133,9 +133,12 @@ export interface ApiAttendance {
   clock_in_time: string;
   clock_out_time: string | null;
   status: string;
+  work_location_note?: string | null;
+  work_location_note_required?: boolean;
   total_hours: number | null;
   location_verified: boolean;
   verification_source: string;
+  sessions?: { clock_in_time: string; clock_out_time: string | null; location_verified: boolean }[];
 }
 
 async function loginEmployee(path: string, credentials: Record<string, string>) {
@@ -195,6 +198,11 @@ export const api = {
       }),
     }),
   clockOut: () => apiFetch<ApiAttendance>('/attendance/clock-out', { method: 'POST' }),
+  saveWorkLocationNote: (recordId: string, note: string | null) =>
+    apiFetch<void>(`/attendance/records/${recordId}/work-location-note`, {
+      method: 'PUT',
+      body: JSON.stringify({ note }),
+    }),
   registerPushToken: (token: string, platform: string) =>
     apiFetch<void>('/notifications/push-token', {
       method: 'POST',

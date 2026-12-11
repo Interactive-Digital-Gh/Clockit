@@ -400,6 +400,15 @@ function WorkDayEditor({ employee, day, onSaved }: { employee: TrafficEmployee; 
           <DialogTitle>{employee.name}</DialogTitle>
           <DialogDescription>{day} · Recorded location: {employee.location}</DialogDescription>
         </DialogHeader>
+        {employee.work_location_note && (
+          <div className="rounded-xl bg-canvas p-3 text-sm text-ink-secondary">
+            <p className="font-medium text-ink">Staff work location note</p>
+            <p className="mt-1 whitespace-pre-wrap wrap-anywhere">{employee.work_location_note}</p>
+          </div>
+        )}
+        {employee.work_location_note_required && !employee.work_location_note && (
+          <p className="text-sm text-warning-text">Staff work location note pending</p>
+        )}
         <form className="space-y-4" onSubmit={save}>
           <fieldset disabled={saving} className="space-y-4">
             <div className="grid gap-2">

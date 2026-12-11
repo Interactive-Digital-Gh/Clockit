@@ -61,6 +61,8 @@ export interface AttendanceRecord {
   clock_out_time: string | null
   status: string
   late_reason?: string | null
+  work_location_note?: string | null
+  work_location_note_required?: boolean
   total_hours: number | null
   employee_id: string
   location_verified?: boolean
@@ -147,6 +149,8 @@ export interface TrafficEmployee {
   clock_in: string | null
   clock_out: string | null
   status: string | null
+  work_location_note?: string | null
+  work_location_note_required?: boolean
   work_day: StaffWorkDay
 }
 

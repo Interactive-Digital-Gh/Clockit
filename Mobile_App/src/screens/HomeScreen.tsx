@@ -8,10 +8,13 @@ import { useNavigation, CompositeNavigationProp } from '@react-navigation/native
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useApp } from '../context/AppContext';
-import { clockOutEmployee, fetchAttendanceHistory, AttendanceRecord } from '../services/attendanceService';
+import { clockInEmployee, clockOutEmployee, fetchAttendanceHistory, AttendanceRecord } from '../services/attendanceService';
+import { confirmIdentityForClockIn } from '../lib/biometricGate';
+import { notifyLateClockIn } from '../lib/notifications';
 import { suppressAutoClockInForToday } from '../tasks/autoClockIn';
 import { RootStackParamList, MainTabParamList } from '../navigation/AppNavigator';
 import { COLORS } from '../constants/colors';
+import { WorkLocationNote } from '../components/WorkLocationNote';
 import { toDisplayRecord, startOfWeek, isOnOrAfter, sumHours, onTimeRate } from '../utils/attendanceStats';
 
 type NavProp = CompositeNavigationProp<
@@ -33,19 +36,54 @@ function todayLabel() {
 export default function HomeScreen() {
   const nav = useNavigation<NavProp>();
   const insets = useSafeAreaInsets();
-  const { user, clockedIn, clockInTime, clockOut } = useApp();
-  const [weekRecords, setWeekRecords] = useState<AttendanceRecord[]>([]);
+  const { user, clockedIn, clockInTime, clockIn, clockOut } = useApp();
+  const employeeId = user?.id;
+  const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [clockingIn, setClockingIn] = useState(false);
 
   useEffect(() => {
-    if (!user) return;
-    fetchAttendanceHistory(user.id, 10)
-      .then((records) => setWeekRecords(records.filter((r) => isOnOrAfter(r.date, startOfWeek()))))
+    if (!employeeId) return;
+    let active = true;
+    fetchAttendanceHistory(employeeId, 10)
+      .then((history) => { if (active) setRecords(history); })
       .catch(() => {});
-  }, [user?.id, clockedIn]);
+    return () => { active = false; };
+  }, [employeeId, clockedIn]);
 
+  const today = new Date().toISOString().slice(0, 10);
+  const todayRecord = records.find((record) => record.date === today);
+  const notePending = todayRecord?.work_location_note_required && !todayRecord.work_location_note;
+  const currentSession = todayRecord?.sessions?.find((session) => !session.clock_out_time);
+  const officeVerified = currentSession?.location_verified ?? todayRecord?.location_verified;
+  const weekStart = startOfWeek();
+  const weekRecords = records.filter((record) => isOnOrAfter(record.date, weekStart));
   const hrsThisWeek = sumHours(weekRecords);
   const daysPresent = Math.min(weekRecords.length, 5);
   const onTimePct = onTimeRate(weekRecords);
+
+  const handleClockIn = async () => {
+    if (!user || clockingIn) return;
+    setClockingIn(true);
+    try {
+      if (!(await confirmIdentityForClockIn())) {
+        Alert.alert('Identity check failed', 'Confirm your identity to clock in.');
+        return;
+      }
+      const record = await clockInEmployee(user.id);
+      const session = record.sessions?.find((entry) => !entry.clock_out_time);
+      const time = new Date(session?.clock_in_time ?? record.clock_in_time)
+        .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      setRecords((current) => [record, ...current.filter((entry) => entry.id !== record.id)]);
+      clockIn(time);
+      if (record.total_hours == null && record.status === 'late') {
+        notifyLateClockIn(record.clock_in_time).catch(() => {});
+      }
+    } catch (err) {
+      Alert.alert('Clock-in failed', err instanceof Error ? err.message : 'Could not record your attendance. Try again.');
+    } finally {
+      setClockingIn(false);
+    }
+  };
 
   const handleClockOut = async () => {
     if (!user) return;
@@ -67,6 +105,7 @@ export default function HomeScreen() {
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 16, paddingBottom: 110 }]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
@@ -78,42 +117,69 @@ export default function HomeScreen() {
           </TouchableOpacity>
         </View>
 
-        {clockedIn ? (
-          <View style={styles.card}>
-            <View style={styles.statusRow}>
-              <View style={[styles.dot, { backgroundColor: COLORS.green }]} />
-              <Text style={[styles.statusLabel, { color: COLORS.green }]}>Clocked in</Text>
-            </View>
-            <Text style={styles.clockTime}>{clockInTime}</Text>
-            <View style={styles.locationRow}>
-              <HugeiconsIcon icon={Location01Icon} size={15} color={COLORS.muted} />
-              <Text style={styles.locationText}>HQ — Level 4, West Wing</Text>
-            </View>
-            <TouchableOpacity style={styles.outlineBtn} onPress={handleClockOut} activeOpacity={0.8}>
-              <HugeiconsIcon icon={Logout01Icon} size={18} color={COLORS.dark} />
-              <Text style={styles.outlineBtnText}>Clock out</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <View style={styles.card}>
-            <View style={styles.statusRow}>
-              <View style={[styles.dot, { backgroundColor: '#C4CAD9' }]} />
-              <Text style={[styles.statusLabel, { color: COLORS.muted }]}>Not clocked in</Text>
-            </View>
-            <Text style={styles.readyTitle}>Ready to start your day?</Text>
-            <Text style={styles.readyBody}>
-              Scan the QR code at your entrance to record your arrival.
-            </Text>
-            <TouchableOpacity
-              style={styles.scanBtn}
-              onPress={() => nav.navigate('Scanner')}
-              activeOpacity={0.85}
-            >
-              <HugeiconsIcon icon={QrCode01Icon} size={20} color="#fff" />
-              <Text style={styles.scanBtnText}>Scan to clock in</Text>
-            </TouchableOpacity>
-          </View>
-        )}
+        <View style={styles.card}>
+          {clockedIn ? (
+            <>
+              <View style={styles.statusRow}>
+                <View style={[styles.dot, { backgroundColor: COLORS.green }]} />
+                <Text style={[styles.statusLabel, { color: COLORS.green }]}>Clocked in</Text>
+              </View>
+              <Text style={styles.clockTime}>{clockInTime}</Text>
+              {officeVerified != null && (
+                <View style={styles.locationRow}>
+                  <HugeiconsIcon icon={Location01Icon} size={15} color={COLORS.muted} />
+                  <Text style={styles.locationText}>{officeVerified ? 'Office verified' : 'Location unverified'}</Text>
+                </View>
+              )}
+              {notePending && <Text style={styles.locationText}>Save your work location note before clocking out.</Text>}
+              <TouchableOpacity
+                style={[styles.outlineBtn, notePending && styles.disabledBtn]}
+                onPress={handleClockOut}
+                disabled={notePending}
+                accessibilityRole="button"
+                activeOpacity={0.8}
+              >
+                <HugeiconsIcon icon={Logout01Icon} size={18} color={COLORS.dark} />
+                <Text style={styles.outlineBtnText}>Clock out</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <View style={styles.statusRow}>
+                <View style={[styles.dot, { backgroundColor: '#C4CAD9' }]} />
+                <Text style={[styles.statusLabel, { color: COLORS.muted }]}>Not clocked in</Text>
+              </View>
+              <Text style={styles.readyTitle}>Ready to start your day?</Text>
+              <Text style={styles.readyBody}>
+                Scan the entrance code at the office, or clock in here when working elsewhere.
+              </Text>
+              <TouchableOpacity
+                style={styles.scanBtn}
+                onPress={() => nav.navigate('Scanner')}
+                activeOpacity={0.85}
+                disabled={clockingIn}
+              >
+                <HugeiconsIcon icon={QrCode01Icon} size={20} color="#fff" />
+                <Text style={styles.scanBtnText}>Scan to clock in</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.outlineBtn, styles.clockInBtn]}
+                onPress={handleClockIn}
+                disabled={clockingIn}
+                accessibilityRole="button"
+                activeOpacity={0.85}
+              >
+                <Text style={styles.outlineBtnText}>{clockingIn ? 'Clocking in…' : 'Clock in'}</Text>
+              </TouchableOpacity>
+            </>
+          )}
+          {todayRecord && (
+            <WorkLocationNote key={todayRecord.id} record={todayRecord} onSaved={(note) =>
+              setRecords((current) => current.map((entry) => entry.id === todayRecord.id
+                ? { ...entry, work_location_note: note } : entry))
+            } />
+          )}
+        </View>
 
         <View style={styles.statsGrid}>
           <View style={styles.statCard}>
@@ -192,6 +258,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
   outlineBtnText: { fontSize: 15, fontFamily: 'PlusJakartaSans_700Bold', color: COLORS.dark },
+  clockInBtn: { marginTop: 10 },
+  disabledBtn: { opacity: 0.55 },
   readyTitle: { fontSize: 18, fontFamily: 'PlusJakartaSans_700Bold', color: COLORS.dark, marginBottom: 6, letterSpacing: -0.3 },
   readyBody: { fontSize: 14, lineHeight: 21, color: COLORS.muted, fontFamily: 'PlusJakartaSans_400Regular', marginBottom: 20 },
   scanBtn: {

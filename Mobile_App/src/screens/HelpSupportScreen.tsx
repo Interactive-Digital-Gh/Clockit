@@ -20,7 +20,7 @@ const ISSUE_OPTIONS: { category: IssueCategory; label: string }[] = [
 const FAQ = [
   {
     q: 'How do I clock in?',
-    a: 'Tap the QR button at the bottom of the home screen, then point the camera at the QR code at the entrance.',
+    a: 'Scan the entrance code at the office, or tap Clock in on the home screen when working elsewhere. If you’re scheduled at the office and clock in away from it, add a work location note before clocking out.',
   },
   {
     q: 'What if I forget to clock out?',
@@ -28,7 +28,7 @@ const FAQ = [
   },
   {
     q: 'My clock-in failed. What should I do?',
-    a: 'Try closing and reopening the app, then scan again. If it still fails, check your internet connection.',
+    a: 'Check your internet connection and try again from the home screen.',
   },
   {
     q: 'How are my total hours calculated?',

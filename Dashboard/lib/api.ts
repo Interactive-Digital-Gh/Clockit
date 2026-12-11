@@ -97,6 +97,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ reason }),
     }),
+  saveWorkLocationNote: (recordId: string, note: string | null) =>
+    apiFetch<void>(`/attendance/records/${recordId}/work-location-note`, {
+      method: "PUT",
+      body: JSON.stringify({ note }),
+    }),
   /** The currently-valid attendance QR token, to check a scan against before clocking in. */
   qrCurrent: () => apiFetch<AttendanceQrToken>("/attendance/qr/current"),
 

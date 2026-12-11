@@ -485,6 +485,14 @@ function PersonPanel({ row, week, now, onClose }: { row: WeekRow; week: Date[]; 
                   <span className="font-medium text-ink">Late reason</span> · {record.late_reason}
                 </p>
               )}
+              {record?.work_location_note && (
+                <p className="mt-2 text-sm whitespace-pre-wrap wrap-anywhere text-ink-secondary">
+                  <span className="font-medium text-ink">Work location note</span> · {record.work_location_note}
+                </p>
+              )}
+              {record?.work_location_note_required && !record.work_location_note && (
+                <p className="mt-2 text-sm text-warning-text">Work location note pending</p>
+              )}
             </li>
           )
         })}

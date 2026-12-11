@@ -16,7 +16,7 @@ export default function SuccessScreen() {
   const route = useRoute<SuccessRoute>();
   const insets = useSafeAreaInsets();
   const { user } = useApp();
-  const { clockInTime } = route.params;
+  const { clockInTime, notePending } = route.params;
   const firstName = user?.name.split(' ')[0];
 
   const checkScale = useRef(new Animated.Value(0.4)).current;
@@ -83,7 +83,7 @@ export default function SuccessScreen() {
           You're clocked in
         </Animated.Text>
         <Animated.Text style={[styles.subtitle, { transform: [{ translateY: text2Y }], opacity: text2Op }]}>
-          {firstName ? `Have a great day at work, ${firstName}.` : 'Have a great day at work.'}
+          {notePending ? 'Save a work location note before you clock out.' : firstName ? `Have a great day at work, ${firstName}.` : 'Have a great day at work.'}
         </Animated.Text>
 
         <Animated.View style={[styles.detailCard, { transform: [{ translateY: cardY }], opacity: cardOp }]}>
@@ -96,7 +96,7 @@ export default function SuccessScreen() {
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
         <TouchableOpacity style={styles.doneBtn} onPress={handleDone} activeOpacity={0.9}>
-          <Text style={styles.doneBtnText}>Done</Text>
+          <Text style={styles.doneBtnText}>{notePending ? 'Add required note' : 'Done'}</Text>
         </TouchableOpacity>
       </View>
     </LinearGradient>

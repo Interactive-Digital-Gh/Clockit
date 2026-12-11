@@ -5,7 +5,7 @@
 // `employeeId`/`agencyId` params below are accepted for signature compatibility
 // but the "me" endpoints use the token's identity.
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { api } from '../lib/api';
+import { api, type ApiAttendance } from '../lib/api';
 import { googleSignIn } from '../lib/googleAuth';
 import { getLocalIpAddress } from '../utils/networkCheck';
 import { getDeviceLocation, getBackgroundLocationIfAvailable } from '../utils/locationCheck';
@@ -48,16 +48,7 @@ export interface EmployeeRecord {
   agency_id: string | null;
 }
 
-export interface AttendanceRecord {
-  id: string;
-  date: string;
-  clock_in_time: string;
-  clock_out_time: string | null;
-  status: string;
-  total_hours: number | null;
-  location_verified?: boolean;
-  verification_source?: string;
-}
+export type AttendanceRecord = ApiAttendance;
 
 /**
  * Google sign-in: runs the native flow, exchanges the Google ID token for our
@@ -139,6 +130,10 @@ export async function clockOutEmployee(
   _employeeId: string,
 ): Promise<AttendanceRecord> {
   return api.clockOut();
+}
+
+export function saveWorkLocationNote(recordId: string, note: string | null): Promise<void> {
+  return api.saveWorkLocationNote(recordId, note);
 }
 
 /** Retained for compatibility; email-domain gating is handled server-side now. */

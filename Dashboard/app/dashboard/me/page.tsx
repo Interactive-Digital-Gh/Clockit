@@ -1,7 +1,6 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import Link from "next/link"
 import {
   addDays,
   addMonths,
@@ -14,10 +13,11 @@ import {
   startOfWeek,
   subMonths,
 } from "date-fns"
-import { Calendar, Check, Clock, Loader2, LogIn, LogOut, QrCode, Timer, type LucideIcon } from "lucide-react"
+import { Calendar, Check, Clock, Loader2, LogIn, LogOut, Timer, type LucideIcon } from "lucide-react"
 
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { LateReason } from "@/components/late-reason"
+import { WorkLocationNote } from "@/components/work-location-note"
 import { placeOf } from "@/components/staff-today-view"
 import { PageHeader } from "@/components/ui/page-header"
 import { FilterChip, PeriodStepper, SectionCard, SectionHeader, TonePill } from "@/components/ui/section-card"
@@ -60,7 +60,7 @@ function Stat({ icon, title, value, note }: { icon: LucideIcon; title: string; v
 
 export default function MyAttendancePage() {
   const { profile } = useProfile()
-  const { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, plan, modeToday } = useMyAttendance(365)
+  const { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, applyWorkLocationNote, plan } = useMyAttendance(365)
   // Null until someone steps away from the current month.
   const [picked, setPicked] = useState<Date | null>(null)
   const [lateOnly, setLateOnly] = useState(false)
@@ -96,6 +96,7 @@ export default function MyAttendancePage() {
   const todayKey = now ? dateKey(now) : ""
   const rows = view ? view.days.filter((record) => !lateOnly || record.status === "late") : []
   const isIn = !!today && !today.clock_out_time
+  const notePending = today?.work_location_note_required && !today.work_location_note
   const firstName = profile?.full_name?.trim().split(/\s+/)[0]
 
   return (
@@ -104,21 +105,17 @@ export default function MyAttendancePage() {
         title="My attendance"
         description={`Your own clock-ins${firstName ? `, ${firstName}` : ""}. Everyone in Clockit sees this page.`}
       >
-        {profile && (!isIn && modeToday === "office" ? (
-          <Link href="/dashboard/today" className={headerButton}>
-            <QrCode aria-hidden="true" />Clock in at reception
-          </Link>
-        ) : (
+        {profile && (
           <button
             type="button"
             className={headerButton}
-            disabled={isLoading || !now || working}
+            disabled={isLoading || !now || working || (isIn && notePending)}
             onClick={isIn ? clockOut : clockIn}
           >
             {working ? <Loader2 aria-hidden="true" className="animate-spin" /> : isIn ? <LogOut aria-hidden="true" /> : <LogIn aria-hidden="true" />}
-            {isIn ? "Clock out" : today ? "Clock in again" : modeToday === "remote" ? "Clock in from home" : "Clock in"}
+            {isIn ? "Clock out" : today ? "Clock in again" : "Clock in"}
           </button>
-        ))}
+        )}
         {profile && (
           <ReportIssueDialog
             source="Dashboard"
@@ -132,8 +129,11 @@ export default function MyAttendancePage() {
           />
         )}
       </PageHeader>
-      {today?.status === "late" && (
-        <SectionCard className="max-w-xl px-5 py-3"><LateReason key={today.id} record={today} onSaved={applyLateReason} /></SectionCard>
+      {today && (
+        <SectionCard key={today.id} className="max-w-xl px-5 py-3">
+          <WorkLocationNote record={today} onSaved={applyWorkLocationNote} />
+          {today.status === "late" && <LateReason record={today} onSaved={applyLateReason} />}
+        </SectionCard>
       )}
 
       <div className="grid gap-4 md:grid-cols-3">
@@ -231,6 +231,10 @@ export default function MyAttendancePage() {
                           {where}{record.date === todayKey && " · today"}
                         </p>
                         {record.late_reason && <p className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere text-ink-secondary">Late reason: {record.late_reason}</p>}
+                        {record.work_location_note && <p className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere text-ink-secondary">Work location note · {record.work_location_note}</p>}
+                        {record.date !== todayKey && record.work_location_note_required && !record.work_location_note && (
+                          <div className="mt-2 max-w-xs"><WorkLocationNote record={record} onSaved={applyWorkLocationNote} /></div>
+                        )}
                       </td>
                       <td>{clockOf(record.clock_in_time)}</td>
                       <td>{clockOf(record.clock_out_time)}</td>

@@ -102,7 +102,10 @@ export default function ScannerScreen() {
       if (isFirstSessionToday && record.status?.toLowerCase() === 'late') {
         notifyLateClockIn(record.clock_in_time).catch(() => {});
       }
-      nav.replace('Success', { clockInTime: time });
+      nav.replace('Success', {
+        clockInTime: time,
+        notePending: record.work_location_note_required && !record.work_location_note,
+      });
     } catch (err: any) {
       scannedRef.current = false;
       setScanned(false);
@@ -232,7 +235,7 @@ export default function ScannerScreen() {
         </View>
       )}
 
-      {scanState === 'allowed' && (
+      {scanState !== 'checking' && (
         <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
           <TouchableOpacity
             style={styles.manualBtn}
@@ -240,7 +243,7 @@ export default function ScannerScreen() {
             activeOpacity={0.85}
             disabled={scanned}
           >
-            <Text style={styles.manualBtnText}>Camera not working? Tap to clock in</Text>
+            <Text style={styles.manualBtnText}>Clock in</Text>
           </TouchableOpacity>
         </View>
       )}

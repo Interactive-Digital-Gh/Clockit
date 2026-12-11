@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react"
 import { format, parseISO } from "date-fns"
-import { CalendarDays, Clock, Loader2, LogOut, QrCode } from "lucide-react"
+import { CalendarDays, Clock, Loader2, LogOut } from "lucide-react"
 
 import { ClockDial } from "@/components/clock-dial"
 import { PageHeader } from "@/components/ui/page-header"
@@ -12,6 +12,7 @@ import { effectiveMode } from "@/lib/report-locations"
 import { cn } from "@/lib/utils"
 import { useMyAttendance } from "@/hooks/use-my-attendance"
 import { LateReason } from "@/components/late-reason"
+import { WorkLocationNote } from "@/components/work-location-note"
 import { useProfile } from "@/hooks/use-profile"
 import type { AttendanceRecord, WorkMode, PersonalSchedule } from "@/lib/types"
 
@@ -50,24 +51,22 @@ export function placeOf(record: AttendanceRecord, plan: PersonalSchedule | null)
   return effectiveMode(plan, record.date) === "remote" ? "Home" : "Off-site"
 }
 
-/** Today for staff: clock in from a desk on a home day, or be pointed to reception on an office day. */
+/** Today for staff: clock in or out, see the plan, and add context to attendance. */
 export function StaffTodayView() {
   const { profile } = useProfile()
-  const { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, plan, modeToday: mode, agency } = useMyAttendance(30)
+  const { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, applyWorkLocationNote, plan, modeToday: mode, agency } = useMyAttendance(30)
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] ?? ""
   const todayKey = now ? dateKey(now) : ""
   const isIn = !!today && !today.clock_out_time
   const isOut = !!today?.clock_out_time
   const late = today?.status === "late"
-  // A desk clock-in is for home days. With no schedule on file there is nothing to hold someone to, so it stays open.
-  const deskAllowed = mode !== "office"
-  const todayPlace = today ? placeOf(today, plan) : null
+  const notePending = today?.work_location_note_required && !today.work_location_note
 
   const dayLine = !now
     ? " "
     : `${format(now, "EEEE d MMMM")}. ${
-        mode === "remote" ? "You’re working from home today."
+        mode === "remote" ? "You’re scheduled to work from home today."
           : mode === "office" ? `Office day${agency ? ` at ${agency}` : ""}.`
             : mode === "off_site" ? "You’re scheduled to work offsite today."
             : mode === "off" ? "You’re not scheduled to work today."
@@ -86,11 +85,12 @@ export function StaffTodayView() {
     text = "Loading today’s status."
     dialBottom = now ? format(now, "EEEE d MMM") : " "
   } else if (isIn && today) {
+    const session = today.sessions?.find((visit) => !visit.clock_out_time) ?? today
     pill = <TonePill tone={late ? "warning" : "success"} className="px-[22px] py-1.5">Clocked in · {late ? "late" : "on time"}</TonePill>
     title = "You’re clocked in"
-    text = `Started at ${clockOf(today.clock_in_time)}${todayPlace === "Home" ? " from home" : todayPlace === "Office" && agency ? ` at ${agency}` : ""}. Clock out when you finish for the day.`
+    text = `Started at ${clockOf(session.clock_in_time)}${session.location_verified && agency ? ` at ${agency}` : ""}. ${notePending ? "Save your work location note before clocking out." : "Clock out when you finish for the day."}`
     action = (
-      <button type="button" className={quietAction} onClick={clockOut} disabled={working}>
+      <button type="button" className={quietAction} onClick={clockOut} disabled={working || notePending}>
         {working ? <Loader2 aria-hidden="true" className="animate-spin" /> : <LogOut aria-hidden="true" />}
         Clock out
       </button>
@@ -104,8 +104,8 @@ export function StaffTodayView() {
       text = `In at ${clockOf(today.clock_in_time)}, out at ${clockOf(today.clock_out_time)}. ${span(hoursOf(today, now))} today.`
     } else if (mode === "office") {
       pill = <TonePill tone="neutral" className="px-[30px] py-1.5">Office day</TonePill>
-      title = "Clock in at reception"
-      text = `Today is an office day${agency ? ` at ${agency}` : ""}. Scan the Clockit code at the front desk with your phone.`
+      title = "Ready to start?"
+      text = "At the office, scan the reception code. If you’re working elsewhere, clock in here."
     } else if (mode === "off_site") {
       pill = <TonePill tone="info" className="px-[30px] py-1.5">Offsite work</TonePill>
       title = "Ready to start?"
@@ -113,33 +113,18 @@ export function StaffTodayView() {
     } else if (mode === "remote") {
       pill = <TonePill tone="info" className="bg-brand-subtle px-[30px] py-1.5 text-brand">Home day</TonePill>
       title = "Ready to start?"
-      text = "You’re scheduled to work from home today. No location is shared."
+      text = "Clock in when you start work."
     } else {
       pill = <TonePill tone="neutral" className="px-[30px] py-1.5">{mode === "off" ? "Day off" : "No schedule"}</TonePill>
       title = "Ready to start?"
       text = "Scan the Clockit code at the front desk with your phone, or clock in from here."
     }
-    if (deskAllowed) {
-      const label = again ? "Clock in again" : mode === "remote" ? "Clock in from home" : "Clock in"
-      action = (
-        <button
-          type="button"
-          className={again ? quietAction : primaryAction}
-          onClick={clockIn}
-          disabled={working}
-        >
-          {working ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Clock aria-hidden="true" />}
-          {label}
-        </button>
-      )
-    } else {
-      action = (
-        <p className="flex items-center gap-3 rounded-[20px] bg-brand-subtle px-5 py-3.5 text-[13px] leading-[18px] tracking-[0.1px] text-brand">
-          <QrCode aria-hidden="true" className="size-5 shrink-0" />
-          Use the reception code for your office clock-in.
-        </p>
-      )
-    }
+    action = (
+      <button type="button" className={again ? quietAction : primaryAction} onClick={clockIn} disabled={working}>
+        {working ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Clock aria-hidden="true" />}
+        {again ? "Clock in again" : "Clock in"}
+      </button>
+    )
     dialBottom = format(now, "EEEE d MMM")
   }
 
@@ -157,7 +142,6 @@ export function StaffTodayView() {
         <SectionCard className="flex flex-col items-center justify-center gap-x-[60px] gap-y-8 px-6 py-10 md:flex-row md:px-10 xl:min-h-[520px]">
           <ClockDial
             progress={now ? now.getMinutes() / 60 : 0}
-            muted={!isLoading && !isIn && !isOut && mode === "office"}
             className="size-[300px] sm:size-[380px]"
           >
             <p className="mt-[102px] text-[72px] leading-[92px] font-extralight tracking-[-2.2px] whitespace-nowrap text-ink sm:mt-[132px] sm:text-[92px] sm:tracking-[-2.76px]">
@@ -170,6 +154,9 @@ export function StaffTodayView() {
             <h2 className="mt-4 font-heading text-[28px] leading-9 font-bold tracking-[-0.4px] text-ink">{title}</h2>
             <p className="mt-4 min-h-12 text-base leading-6 text-ink-secondary">{text}</p>
             {action && <div className="mt-9">{action}</div>}
+            {today && (
+              <div className="mt-3"><WorkLocationNote key={today.id} record={today} onSaved={applyWorkLocationNote} /></div>
+            )}
             {today?.status === "late" && (
               <div className="mt-3"><LateReason key={today.id} record={today} onSaved={applyLateReason} /></div>
             )}

@@ -8,6 +8,7 @@ import { toast } from "sonner"
 
 import { ClockitLogo } from "@/components/clockit-logo"
 import { LateReason } from "@/components/late-reason"
+import { WorkLocationNote } from "@/components/work-location-note"
 import { ClockDial } from "@/components/clock-dial"
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { AccountMenu } from "@/components/account-menu"
@@ -204,7 +205,8 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
   }, [t, plan])
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] ?? ""
-  const agency = today?.employee?.agency?.name
+  const activeSession = today?.sessions?.find((visit) => !visit.clock_out_time) ?? today
+  const agency = activeSession?.location_verified ? today?.employee?.agency?.name ?? plan?.agency : null
   const returning = today != null
   const minuteOfDay = now ? now.getHours() * 60 + now.getMinutes() : 0
   const lateBy = minuteOfDay - SHIFT_START_MINUTES
@@ -213,6 +215,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
   const mode = !t && now ? effectiveMode(plan, dateKey(now)) : undefined
   const fromHome = mode === "remote"
   const offsite = mode === "off_site"
+  const notePending = today?.work_location_note_required && !today.work_location_note
   const worked = today && now ? duration(minutesWorked(today, now)) : "—"
 
   let dial: ReactNode
@@ -235,15 +238,18 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
     title = <span className="text-danger-text">That code didn’t work</span>
     detail = "Codes refresh every few minutes. Scan the live one at reception."
     action = (
-      <ReportIssueDialog
-        source="Dashboard"
-        initialCategory="missed_scan"
-        trigger={
-          <button type="button" className={cn(actionButton, "border border-line-strong bg-white text-ink hover:bg-canvas")}>
-            Contact HR
-          </button>
-        }
-      />
+      <div className="grid gap-3">
+        <Link href="/scan" className={primaryAction}>Go to clock-in</Link>
+        <ReportIssueDialog
+          source="Dashboard"
+          initialCategory="missed_scan"
+          trigger={
+            <button type="button" className={cn(actionButton, "border border-line-strong bg-white text-ink hover:bg-canvas")}>
+              Contact HR
+            </button>
+          }
+        />
+      </div>
     )
   } else if (status === "already-in" || status === "clocking-out") {
     dial = (
@@ -251,31 +257,31 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
         <DialTime
           top="Time worked today"
           value={worked}
-          bottom={today ? `In at ${clock(today.clock_in_time)}${agency ? ` · ${agency}` : ""}` : ""}
+          bottom={activeSession ? `In at ${clock(activeSession.clock_in_time)}${agency ? ` · ${agency}` : ""}` : ""}
         />
       </ClockDial>
     )
     title = now ? greeting(now, firstName) : " "
     detail = (
-      <StatusLine tone="success">You’re clocked in</StatusLine>
+      <StatusLine tone="success">{notePending ? "Save your work location note before clocking out." : "You’re clocked in"}</StatusLine>
     )
     action = (
-      <button type="button" className={primaryAction} onClick={handleClockOut} disabled={status === "clocking-out"}>
+      <button type="button" className={primaryAction} onClick={handleClockOut} disabled={status === "clocking-out" || notePending}>
         {status === "clocking-out" ? "Clocking out…" : "Clock out"}
       </button>
     )
-  } else if (status === "done" && today) {
-    const at = [...(today.sessions ?? [])].reverse().find((visit) => !visit.clock_out_time)?.clock_in_time ?? today.clock_in_time
+  } else if (status === "done" && today && activeSession) {
+    const at = activeSession.clock_in_time
     const late = today.status === "late"
     dial = (
       <ClockDial progress={new Date(at).getMinutes() / 60} tone={late ? "warning" : "brand"}>
-        <DialTime top="Clocked in at" value={clock(at)} bottom={[fromHome ? "From home" : offsite ? "Offsite work" : agency, late ? "late" : "on time"].filter(Boolean).join(" · ")} />
+        <DialTime top="Clocked in at" value={clock(at)} bottom={[agency, late ? "late" : "on time"].filter(Boolean).join(" · ")} />
       </ClockDial>
     )
     title = "You’re clocked in"
-    detail = "You can close this page"
+    detail = notePending ? "Save your work location note before clocking out." : "You can close this page"
     link = true
-    action = <Confirmation>Clocked in {fromHome && "from home "}at {clock(at)}</Confirmation>
+    action = <Confirmation>Clocked in at {clock(at)}</Confirmation>
   } else if ((status === "clocked-out" || status === "finished") && today?.clock_out_time) {
     dial = (
       <ClockDial progress={1}>
@@ -283,20 +289,18 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
       </ClockDial>
     )
     title = status === "clocked-out" ? "You’re clocked out" : "You’re done for today"
-    detail = "See you tomorrow"
+    detail = "Clock in again if you return to work."
     link = true
-    action = status === "clocked-out" ? (
-      <Confirmation>Clocked out at {clock(today.clock_out_time)}</Confirmation>
-    ) : (
+    action = (
       <div className="flex flex-col items-center gap-2 text-center text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
+        {status === "clocked-out" && <Confirmation>Clocked out at {clock(today.clock_out_time)}</Confirmation>}
         <button
           type="button"
           className="cursor-pointer rounded font-semibold text-ink-secondary underline underline-offset-2 outline-none hover:text-ink focus-visible:ring-3 focus-visible:ring-ring/40"
-          onClick={() => handleClockIn("finished")}
+          onClick={() => handleClockIn(status)}
         >
           Back at work? Clock in again
         </button>
-        <p>Changes to today’s record go through HR</p>
       </div>
     )
   } else {
@@ -324,7 +328,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
     )
     action = (
       <button type="button" className={primaryAction} onClick={() => handleClockIn("ready")} disabled={status !== "ready"}>
-        {status === "loading" ? "Checking…" : status === "clocking-in" ? "Clocking in…" : fromHome ? "Clock in from home" : "Clock in"}
+        {status === "loading" ? "Checking…" : status === "clocking-in" ? "Clocking in…" : "Clock in"}
       </button>
     )
   }
@@ -357,6 +361,13 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
           <div className="mt-1.5 max-w-[313px] text-center text-base leading-6 text-ink-secondary">{detail}</div>
           {link && <AttendanceLink />}
           <div className={cn("w-full", link ? "mt-[22px]" : "mt-[52px]")}>{action}</div>
+          {today && (
+            <div className="mt-3 w-full">
+              <WorkLocationNote key={today.id} record={today} onSaved={(id, note) =>
+                setToday(current => current?.id === id ? { ...current, work_location_note: note } : current)
+              } />
+            </div>
+          )}
           {today?.status === "late" && (
             <div className="mt-3 w-full">
               <LateReason key={today.id} record={today} onSaved={(id, reason) =>

@@ -14,6 +14,7 @@ import {
 } from "date-fns"
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
 
+import { WorkLocationNote } from "@/components/work-location-note"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { api } from "@/lib/api"
 import { average, clockOf, dateKey, formatClock, hoursOf, minutesOfDay } from "@/lib/attendance-insights"
@@ -175,6 +176,14 @@ export default function MyAttendancePage() {
                       <p className="text-sm leading-5 font-medium text-ink">In {clockOf(record.clock_in_time)}</p>
                       <p className="mt-0.5 truncate text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">{detail}</p>
                       {record.late_reason && <p className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere text-ink-secondary">Late reason: {record.late_reason}</p>}
+                      {record.work_location_note && <p className="mt-1 text-sm whitespace-pre-wrap wrap-anywhere text-ink-secondary">Work location note · {record.work_location_note}</p>}
+                      {record.work_location_note_required && !record.work_location_note && (
+                        <div className="mt-2">
+                          <WorkLocationNote record={record} onSaved={(id, note) => setRecords(current =>
+                            current?.map(entry => entry.id === id ? { ...entry, work_location_note: note } : entry) ?? null
+                          )} />
+                        </div>
+                      )}
                     </div>
                     <span
                       className={cn(
