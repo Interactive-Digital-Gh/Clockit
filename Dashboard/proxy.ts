@@ -1,19 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server"
+import { LEGACY_TOKEN_COOKIE, SESSION_COOKIE, loginDestination } from "@/lib/session"
 
-// Gate routes on the presence of the API auth cookie. (Full validation happens
-// on the API for every data call; this just keeps unauthenticated users out of
-// the dashboard shell and signed-in users off /login.)
-const TOKEN_COOKIE = "clockit_token"
 // /kiosk is the front-desk QR display — it's meant to run on a screen that
 // never logs in, so it stays outside the auth gate entirely.
-const PUBLIC_ROUTES = ["/login", "/kiosk", "/api/client-events"]
+const PUBLIC_ROUTES = ["/login", "/kiosk", "/api/client-events", "/api/session"]
 
 export function proxy(request: NextRequest) {
-  const token = request.cookies.get(TOKEN_COOKIE)?.value
+  const signedIn = request.cookies.has(SESSION_COOKIE) || request.cookies.has(LEGACY_TOKEN_COOKIE)
   const { pathname } = request.nextUrl
-  const isPublicRoute = PUBLIC_ROUTES.some((route) => pathname.startsWith(route))
+  const isPublicRoute = PUBLIC_ROUTES.some((route) => pathname === route || pathname.startsWith(route + "/"))
 
-  if (!token && !isPublicRoute) {
+  if (!signedIn && !isPublicRoute) {
     const url = request.nextUrl.clone()
     const next = pathname + request.nextUrl.search
     url.pathname = "/login"
@@ -21,10 +18,8 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
-  if (token && pathname === "/login") {
-    const url = request.nextUrl.clone()
-    url.pathname = "/dashboard"
-    return NextResponse.redirect(url)
+  if (signedIn && pathname === "/login") {
+    return NextResponse.redirect(new URL(loginDestination(request.nextUrl.searchParams.get("next")), request.url))
   }
 
   return NextResponse.next()

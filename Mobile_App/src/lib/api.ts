@@ -28,7 +28,7 @@ export async function clearToken() {
   await AsyncStorage.multiRemove([TOKEN_KEY, REFRESH_KEY]);
 }
 
-// Access tokens expire after 12h; the refresh token (30 days) silently mints
+// Access tokens expire after 12h; the refresh token (90 days) silently mints
 // a new one on the first 401 so users don't get logged out mid-week. Shared
 // promise so concurrent 401s trigger a single refresh.
 let refreshInFlight: Promise<string | null> | null = null;

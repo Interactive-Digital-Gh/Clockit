@@ -2,16 +2,7 @@ import { ClockitLogo } from "@/components/clockit-logo"
 import { LoginBrandPanel } from "@/components/login-brand-panel"
 import { LoginForm } from "@/components/login-form"
 
-// Only ever a same-origin relative path (e.g. "/scan?t=..."), never a full
-// URL — `next` comes from a query param an attacker could craft, and this is
-// the one place it enters the app, so sanitize it here rather than trust it
-// downstream. A bare "/" prefix (and not "//", which browsers treat as
-// protocol-relative to another host) is what makes it safe to hand to
-// router.push().
-function sanitizeNext(next: string | undefined): string | undefined {
-  if (!next || !next.startsWith("/") || next.startsWith("//")) return undefined
-  return next
-}
+import { loginDestination } from "@/lib/session"
 
 export default async function LoginPage({
   searchParams,
@@ -19,7 +10,7 @@ export default async function LoginPage({
   searchParams: Promise<{ next?: string }>
 }) {
   const { next } = await searchParams
-  const redirectTo = sanitizeNext(next)
+  const redirectTo = loginDestination(next)
   // Phones get the single column; from lg up the blue panel sits beside the form.
   return (
     <div className="bg-phone-wash plain-from-lg flex min-h-dvh overflow-x-hidden lg:p-6">

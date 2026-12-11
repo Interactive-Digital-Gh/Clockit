@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { InitialsAvatar } from "@/components/ui/section-card"
 import { api } from "@/lib/api"
+import { toast } from "sonner"
 import type { Profile } from "@/lib/types"
 
 /** The avatar on the phone pages, which have no sidebar: opens help and log out. */
@@ -23,10 +24,14 @@ export function AccountMenu({ profile }: { profile: Profile | null }) {
   const router = useRouter()
   const helpId = useId()
 
-  const logout = () => {
-    api.logout()
-    router.push("/login")
-    router.refresh()
+  const logout = async () => {
+    try {
+      await api.logout()
+      router.replace("/login")
+      router.refresh()
+    } catch {
+      toast.error("Could not sign out. Please try again.")
+    }
   }
 
   return (

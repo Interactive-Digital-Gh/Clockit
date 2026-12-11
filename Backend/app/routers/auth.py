@@ -1,5 +1,7 @@
 """Authentication for employees (mobile) and admins (dashboard)."""
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -164,7 +166,8 @@ def refresh(body: RefreshRequest, db: Session = Depends(get_db)) -> AccessToken:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Profile not found")
         extra = {"role": prof.role}
 
-    return AccessToken(access_token=create_access_token(subject, token_type, extra))
+    deadline = datetime.fromtimestamp(payload["exp"], tz=timezone.utc)
+    return AccessToken(access_token=create_access_token(subject, token_type, extra, deadline=deadline))
 
 
 @router.get("/me", response_model=Me)

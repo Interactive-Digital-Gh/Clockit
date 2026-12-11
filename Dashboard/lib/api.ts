@@ -1,77 +1,31 @@
-// API client for the Clockit FastAPI backend. Replaces the direct Supabase
-// access the dashboard used to do. Auth is a bearer JWT stored in a cookie so
-// both client fetches (below) and the proxy/middleware can read it.
-
 import type { AdminNotification, Agency, AttendanceQrSettings, AttendanceQrToken, AttendanceRecord, Employee, Profile, Role, StaffWorkDay, TrafficCoverage, TrafficDelegation, TrafficEmployee, TrafficReportSummary, WorkSchedule } from "@/lib/types"
 
+import { authenticatedRequest, checkResponse, signIn, signOut } from "@/lib/browser-session"
+export { ApiError } from "@/lib/browser-session"
 import { reportDiagnostic } from "@/lib/client-diagnostics"
 import type { PersonalSchedule, ScheduleWeek, StaffLocation, WorkPattern } from "@/lib/types"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010"
 
-export const TOKEN_COOKIE = "clockit_token"
-const TOKEN_MAX_AGE = 60 * 60 * 12 // 12h, matches backend access token
-
 export type IssueCategory = "technical" | "missed_scan" | "late_arrival" | "time_correction"
 
-export function setToken(token: string) {
-  document.cookie = `${TOKEN_COOKIE}=${encodeURIComponent(token)}; path=/; max-age=${TOKEN_MAX_AGE}; samesite=lax`
-}
-
-export function getToken(): string | null {
-  if (typeof document === "undefined") return null
-  const match = document.cookie.match(new RegExp(`(?:^|; )${TOKEN_COOKIE}=([^;]+)`))
-  return match ? decodeURIComponent(match[1]) : null
-}
-
-export function clearToken() {
-  document.cookie = `${TOKEN_COOKIE}=; path=/; max-age=0; samesite=lax`
-}
-
-export class ApiError extends Error {
-  status: number
-  constructor(message: string, status: number) {
-    super(message)
-    this.status = status
-  }
-}
-
 async function apiResponse(path: string, options: RequestInit = {}): Promise<Response> {
-  const token = getToken()
-  const res = await fetch(`${API_URL}${path}`, {
+  const send = (token: string | null) => fetch(API_URL + path, {
     ...options,
     headers: {
       "content-type": "application/json",
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(token ? { authorization: "Bearer " + token } : {}),
       ...options.headers,
     },
-  }).catch((error: unknown) => {
-    reportDiagnostic("api_failed", error)
-    throw error
   })
-
-  if (!res.ok) reportDiagnostic("api_failed", undefined, res.status)
-
-  // A request that went out with no token is a lost session too, whatever the
-  // API calls it (older API builds answer 403 "Not authenticated").
-  if (res.status === 401 || (res.status === 403 && !token)) {
-    clearToken()
-    if (typeof window !== "undefined" && window.location.pathname !== "/login") {
-      const next = window.location.pathname + window.location.search
-      window.location.href = `/login?next=${encodeURIComponent(next)}`
-    }
-    throw new ApiError("Session expired — please sign in again.", 401)
+  try {
+    const response = path === "/attendance/qr/display" ? await send(null) : await authenticatedRequest(send)
+    if (!response.ok) reportDiagnostic("api_failed", undefined, response.status)
+    return await checkResponse(response)
+  } catch (error) {
+    if (error instanceof TypeError) reportDiagnostic("api_failed", error)
+    throw error
   }
-
-  if (!res.ok) {
-    const detail = await res
-      .json()
-      .then((d) => (typeof d?.detail === "string" ? d.detail : null))
-      .catch(() => null)
-    throw new ApiError(detail ?? res.statusText, res.status)
-  }
-
-  return res
 }
 
 async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -101,22 +55,8 @@ export interface AttendanceQuery {
 export const api = {
   // Auth
   /** Exchange a Google ID token (from Google Identity Services) for our JWT. */
-  async googleLogin(idToken: string) {
-    const { access_token } = await apiFetch<{ access_token: string }>("/auth/google/admin", {
-      method: "POST",
-      body: JSON.stringify({ id_token: idToken }),
-    })
-    setToken(access_token)
-    return access_token
-  },
-  async passwordLogin(email: string, password: string) {
-    const { access_token } = await apiFetch<{ access_token: string }>("/auth/login/password", {
-      method: "POST",
-      body: JSON.stringify({ email, password }),
-    })
-    setToken(access_token)
-    return access_token
-  },
+  googleLogin: (idToken: string) => signIn("google", { id_token: idToken }),
+  passwordLogin: (email: string, password: string) => signIn("password", { email, password }),
   setProfilePassword: (id: string, password: string) =>
     apiFetch<undefined>(`/profiles/${id}/password`, {
       method: "PATCH",
@@ -128,9 +68,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ details, source, category: category === "technical" ? undefined : category }),
     }),
-  logout() {
-    clearToken()
-  },
+  logout: signOut,
   me: () => apiFetch<Profile>("/profiles/me", { cache: "no-store" }),
   /** The signed-in user's own attendance (any role). */
   myAttendance: (limit = 60) => apiFetch<AttendanceRecord[]>(`/attendance/my?limit=${limit}`),

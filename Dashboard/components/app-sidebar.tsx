@@ -37,6 +37,7 @@ import {
 import { InitialsAvatar } from "@/components/ui/section-card"
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { api } from "@/lib/api"
+import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { useProfile } from "@/hooks/use-profile"
 import { ADMIN_ROLES, USER_MANAGER_ROLES, VIEW_ALL_ROLES, type Role } from "@/lib/types"
@@ -103,10 +104,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     ].filter((group) => group.items.length > 0)
   }, [profile])
 
-  const handleLogout = () => {
-    api.logout()
-    router.push("/login")
-    router.refresh()
+  const handleLogout = async () => {
+    try {
+      await api.logout()
+      router.replace("/login")
+      router.refresh()
+    } catch {
+      toast.error("Could not sign out. Please try again.")
+    }
   }
 
   const roleLabel = ROLE_LABELS[profile?.role ?? "front_desk"]

@@ -38,23 +38,25 @@ def verify_password(password: str, encoded: str) -> bool:
     return secrets.compare_digest(digest.hex(), hash_hex)
 
 
-def _create_token(subject: str, token_type: str, scope: str, extra: dict, expires: timedelta) -> str:
+def _create_token(subject: str, token_type: str, scope: str, extra: dict, expires: timedelta,
+                  deadline: datetime | None = None) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(subject),
         "type": token_type,  # "employee" | "admin"
         "scope": scope,      # "access" | "refresh"
         "iat": now,
-        "exp": now + expires,
+        "exp": min(now + expires, deadline) if deadline is not None else now + expires,
         **extra,
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def create_access_token(subject: str, token_type: str, extra: dict | None = None) -> str:
+def create_access_token(subject: str, token_type: str, extra: dict | None = None,
+                        *, deadline: datetime | None = None) -> str:
     return _create_token(
         subject, token_type, _ACCESS, extra or {},
-        timedelta(minutes=settings.access_token_expire_minutes),
+        timedelta(minutes=settings.access_token_expire_minutes), deadline,
     )
 
 

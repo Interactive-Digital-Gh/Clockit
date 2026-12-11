@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "CHANGE-ME-generate-a-long-random-string"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60 * 12  # 12h
-    refresh_token_expire_days: int = 30
+    refresh_token_expire_days: int = 90
 
     # Google OAuth client IDs that we accept ID tokens from (mobile + web).
     google_web_client_id: str | None = None

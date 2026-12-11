@@ -30,6 +30,17 @@ jobs:
       # else mirrors the repo's Backend/ subtree exactly.
       - name: Sync code
         run: |
+          # On upgrade from the 30-day release, drop its copied override so the
+          # live service inherits the new default. Preserve other configured lifetimes.
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ConnectTimeout=10 -i ~/.ssh/deploy_key "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" 'bash -s' <<'SESSION'
+          set -euo pipefail
+          test "$(hostname)" = ID-Server
+          test "$(id -un)" = deploy
+          cd /var/www/production/clockit-api
+          if grep -Fxq 'REFRESH_TOKEN_EXPIRE_DAYS=30' .env.example && grep -Fxq 'REFRESH_TOKEN_EXPIRE_DAYS=30' .env; then
+            sed -i '/^REFRESH_TOKEN_EXPIRE_DAYS=30$/d' .env
+          fi
+          SESSION
           rsync -az --delete \
             -e "ssh -i ~/.ssh/deploy_key" \
             --exclude '.env' \

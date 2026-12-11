@@ -166,7 +166,7 @@ export function LoginForm({ className, redirectTo, heading = "Sign in to Clockit
       <div className={cn("flex flex-1 flex-col", rejected && "hidden")}>
         {title}
         <p className="mt-3 max-w-[330px] text-base leading-6 text-ink-secondary lg:mt-5 lg:max-w-none">
-          <span className="lg:hidden">Use your work email or Google account. You only do this once on this phone.</span>
+          <span className="lg:hidden">Use your work email or Google account. This browser remembers you for 90 days.</span>
           <span className="max-lg:hidden">Use your work account.</span>
         </p>
 
