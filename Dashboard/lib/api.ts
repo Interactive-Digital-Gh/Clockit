@@ -2,7 +2,9 @@ import type { AdminNotification, Agency, AttendanceQrSettings, AttendanceQrToken
 
 import { authenticatedRequest, checkResponse, signIn, signOut } from "@/lib/browser-session"
 export { ApiError } from "@/lib/browser-session"
-import { reportDiagnostic } from "@/lib/client-diagnostics"
+import { emitTelemetry, startTelemetryAction, trackFeature } from "@/lib/client-diagnostics"
+import { apiFeature } from "@/lib/telemetry-contract"
+import type { InstrumentationReport, InstrumentationSessionEvent } from "@/lib/instrumentation-types"
 import type { PersonalSchedule, ScheduleWeek, StaffLocation, WorkPattern } from "@/lib/types"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010"
@@ -18,12 +20,20 @@ async function apiResponse(path: string, options: RequestInit = {}): Promise<Res
       ...options.headers,
     },
   })
+  const feature = apiFeature(path)
+  const started = typeof performance !== "undefined" ? performance.now() : 0
+  const mutation = (options.method ?? "GET") !== "GET"
+  const action = feature && mutation ? startTelemetryAction(feature === "clock_in" && typeof window !== "undefined" && window.location.pathname === "/scan" ? "qr_clock_in" : feature, path) : undefined
   try {
     const response = path === "/attendance/qr/display" ? await send(null) : await authenticatedRequest(send)
-    if (!response.ok) reportDiagnostic("api_failed", undefined, response.status)
-    return await checkResponse(response)
+    const result = await checkResponse(response)
+    action?.(undefined, response.status)
+    if (feature && !mutation && typeof window !== "undefined") trackFeature(feature, path)
+    return result
   } catch (error) {
-    if (error instanceof TypeError) reportDiagnostic("api_failed", error)
+    const status = error instanceof Error && "status" in error ? Number(error.status) : undefined
+    action?.(error, status)
+    if (!action && feature) emitTelemetry("api_failed", { feature, route: path, error, status, duration: performance.now() - started })
     throw error
   }
 }
@@ -53,6 +63,8 @@ export interface AttendanceQuery {
 
 // --- API -----------------------------------------------------------------
 export const api = {
+  instrumentationReport: (days = 7) => apiFetch<InstrumentationReport>(`/telemetry/report?days=${days}`, { cache: "no-store" }),
+  instrumentationSession: (reference: string) => apiFetch<InstrumentationSessionEvent[]>(`/telemetry/sessions/${reference}`, { cache: "no-store" }),
   // Auth
   /** Exchange a Google ID token (from Google Identity Services) for our JWT. */
   googleLogin: (idToken: string) => signIn("google", { id_token: idToken }),

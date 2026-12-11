@@ -12,6 +12,9 @@ from .database import SessionLocal
 from .models import AdminNotification
 from .routers import agencies, attendance, auth, employees, issues, notifications, profiles, reports, schedules, traffic
 from .services.push import dispatch_notification
+from .routers import telemetry
+from .telemetry_middleware import instrument_request
+from .telemetry_runtime import with_telemetry
 
 settings = get_settings()
 logger = logging.getLogger("clockit.notifications")
@@ -56,7 +59,7 @@ app = FastAPI(
     title="Clockit API",
     version="1.0.0",
     description="Single source of truth for the Clockit attendance mobile app and dashboard.",
-    lifespan=lifespan,
+    lifespan=with_telemetry(lifespan),
 )
 
 app.add_middleware(
@@ -67,6 +70,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.middleware("http")(instrument_request)
+app.include_router(telemetry.router)
 app.include_router(auth.router)
 app.include_router(employees.router)
 app.include_router(agencies.router)

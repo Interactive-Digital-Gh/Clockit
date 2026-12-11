@@ -1,7 +1,7 @@
 import 'react-native-url-polyfill/auto';
 import React from 'react';
-import { View, ActivityIndicator } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+import { View, ActivityIndicator, AppState } from 'react-native';
+import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   useFonts,
@@ -20,6 +20,9 @@ import * as BackgroundFetch from 'expo-background-fetch';
 import * as Notifications from 'expo-notifications';
 import { AppProvider } from './src/context/AppContext';
 import AppNavigator from './src/navigation/AppNavigator';
+import type { RootStackParamList } from './src/navigation/AppNavigator';
+import { recordMobileScreen, pauseMobileScreen, installMobileErrorTracking } from './src/lib/telemetry';
+const telemetryNavigation = createNavigationContainerRef<RootStackParamList>();
 import { runAutoClockOutCheck, loadUserFromStorage } from './src/tasks/autoClockOut';
 import { runAutoClockInCheck } from './src/tasks/autoClockIn';
 import { loadPrefs, syncScheduledNotifications } from './src/lib/notifications';
@@ -85,6 +88,9 @@ export default function App() {
 
   React.useEffect(() => {
     setupBackgroundFetch();
+    const removeErrorHandler = installMobileErrorTracking();
+    const listener = AppState.addEventListener('change', (state) => state === 'active' ? recordMobileScreen(telemetryNavigation.getCurrentRoute()?.name) : pauseMobileScreen());
+    return () => { removeErrorHandler(); listener.remove(); };
   }, []);
 
   if (!fontsLoaded) {
@@ -98,7 +104,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <AppProvider>
-        <NavigationContainer>
+        <NavigationContainer ref={telemetryNavigation} onReady={() => recordMobileScreen(telemetryNavigation.getCurrentRoute()?.name)} onStateChange={() => recordMobileScreen(telemetryNavigation.getCurrentRoute()?.name)}>
           <AppNavigator />
         </NavigationContainer>
       </AppProvider>

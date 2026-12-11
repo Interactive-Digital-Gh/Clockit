@@ -1,0 +1,130 @@
+"""Integration checks opt into an isolated local Unix socket, never a seeded DB."""
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, delete, func, select
+from sqlalchemy.engine import URL
+from sqlalchemy.orm import Session, sessionmaker
+from app.config import get_settings
+from app.database import get_db
+from app.deps import get_current_admin
+from app.main import app
+from app.services import telemetry
+from app.telemetry_models import TelemetryEvent as E
+
+
+def event():
+    return dict(id=str(uuid4()),session_id=str(uuid4()),source='web',event='page_view',page='/scan',feature='general',code='unknown',route='other',device='iOS',browser='Safari',build='test',frames=[])
+
+
+class TelemetryPrivacyTests(unittest.TestCase):
+    def test_redacts_all_unstructured_fields(self):
+        raw=event();raw.update(page='/people/private@example.test?token=secret',feature='secret',code='secret',route='/employees/private@example.test/password?token=secret',frames=['https://secret.test/foo?token=secret','/_next/static/chunks/abc.js:3:20'],payload='secret',email='private@example.test')
+        safe=telemetry.ClientEvent.model_validate(raw).model_dump(mode='json')
+        self.assertEqual(safe['page'],'other')
+        self.assertEqual(safe['route'],'/employees/{id}/password')
+        self.assertEqual(safe['frames'],['/_next/static/chunks/abc.js:3:20'])
+        self.assertNotIn('secret',str(safe));self.assertNotIn('private@example.test',str(safe))
+
+    def test_rate_budget_is_bounded(self):
+        limiter=telemetry.IngestLimiter()
+        self.assertTrue(all(limiter.allow('one') for _ in range(120)))
+        self.assertFalse(limiter.allow('one'))
+        for i in range(2100):limiter.allow(str(i))
+        self.assertLessEqual(len(limiter.keys),2048)
+
+    def test_telemetry_and_polling_dont_record_themselves(self):
+        with patch.object(telemetry,'store_events') as save:
+            for route in ['/health','/telemetry/report','/attendance/qr/display','/attendance/qr/current']:telemetry.record_api(route,200,10,'GET')
+            save.assert_not_called()
+            telemetry.record_api('/employees/{employee_id}',500,20,'PATCH')
+            telemetry.flush_api_events()
+            self.assertEqual(save.call_args.args[0][0]['route'],'/employees/{id}')
+
+
+SOCKET=os.environ.get('CLOCKIT_TELEMETRY_TEST_SOCKET','')
+
+@unittest.skipUnless(SOCKET.startswith(('/tmp/clockit-telemetry-pg.','/private/tmp/clockit-telemetry-pg.')), 'Isolated telemetry PostgreSQL socket not provided')
+class TelemetryPostgresTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.engine=create_engine(URL.create('postgresql+psycopg2',username='clockit_telemetry',database='postgres',query={'host':SOCKET,'port':'55487'}))
+        E.__table__.create(cls.engine,checkfirst=True)
+
+    def setUp(self):
+        self.db=Session(self.engine);self.db.execute(delete(E));self.db.commit()
+        app.dependency_overrides[get_db]=lambda:self.db
+        app.dependency_overrides[get_current_admin]=lambda:SimpleNamespace(role='it',email='it@example.test')
+        self.patches=[patch.object(telemetry,'SessionLocal',sessionmaker(self.engine)),patch.object(telemetry,'_pruned_at',None),patch.object(get_settings(),'telemetry_enabled',True)]
+        for p in self.patches:p.start()
+        self.client=TestClient(app)
+        telemetry.limiter=telemetry.IngestLimiter()
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+        for p in reversed(self.patches):p.stop()
+        self.db.close()
+
+    def post(self,events,**kwargs):return self.client.post('/telemetry/events',json={'events':events},**kwargs)
+
+    def test_ingest_deduplicates_and_rejects_invalid_bodies(self):
+        value=event()
+        self.assertEqual(self.post([value]).status_code,204)
+        self.assertEqual(self.post([value]).status_code,204)
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(E)),1)
+        self.assertEqual(self.post([value]*21).status_code,400)
+        self.assertEqual(self.post([value],headers={'origin':'https://other.example'}).status_code,403)
+        self.assertEqual(self.client.post('/telemetry/events',content='secret'*6000).status_code,413)
+        value['event']='password=secret';result=self.post([value])
+        self.assertEqual(result.status_code,400);self.assertNotIn('secret',result.text)
+
+    def test_it_only_and_private_no_cache(self):
+        for role in ['hr','front_desk','employee']:
+            app.dependency_overrides[get_current_admin]=lambda role=role:SimpleNamespace(role=role,email='staff@example.test')
+            self.assertEqual(self.client.get('/telemetry/report').status_code,403)
+            self.assertEqual(self.client.get('/telemetry/sessions/'+str(uuid4())).status_code,403)
+        for role in ['it','super_admin']:
+            app.dependency_overrides[get_current_admin]=lambda role=role:SimpleNamespace(role=role,email='staff@example.test')
+            result=self.client.get('/telemetry/report')
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.headers['cache-control'],'private, no-store')
+        app.dependency_overrides.pop(get_current_admin)
+        self.assertIn(self.client.get('/telemetry/report').status_code,[401,403])
+
+    def test_counts_funnels_and_latencies(self):
+        sid=uuid4();flow=uuid4();old=datetime.now(timezone.utc)-timedelta(minutes=3)
+        events=[]
+        for name in ['page_view','action_started','action_stalled','action_success']:
+            item=event();item.update(session_id=str(sid),flow_id=str(flow),feature='qr_clock_in',event=name,elapsed_ms=45000 if name=='action_success' else None);events.append(item)
+        failure=event();failure.update(session_id=str(sid),event='javascript_error',code='TypeError');events.append(failure)
+        self.assertEqual(self.post(events).status_code,204)
+        for cancelled in [False,True]:
+            base=telemetry.ClientEvent.model_validate(event()).model_dump();base.update(event='action_started',flow_id=uuid4(),feature='clock_out',created_at=old)
+            self.db.add(E(**base))
+            if cancelled:self.db.add(E(**dict(base,id=uuid4(),event='action_cancelled')))
+        self.db.commit()
+        telemetry.record_api('/attendance/my/clock-in',500,456,'POST')
+        telemetry.flush_api_events()
+        result=self.client.get('/telemetry/report').json()
+        self.assertEqual(result['overview']['page_views'],1)
+        self.assertEqual(result['overview']['affected_sessions'],1)
+        qr=next(f for f in result['flows'] if f['feature']=='qr_clock_in')
+        self.assertEqual((qr['attempts'],qr['completed'],qr['incomplete'],qr['slow']),(1,1,0,1))
+        out=next(f for f in result['flows'] if f['feature']=='clock_out')
+        self.assertEqual((out['attempts'],out['incomplete'],out['cancelled']),(2,1,1))
+        self.assertEqual(result['overview']['server_errors'],1)
+        self.assertEqual(result['api_routes'][0]['server_errors'],1)
+        self.assertEqual(result['api_routes'][0]['p95_ms'],456)
+        trail=self.client.get('/telemetry/sessions/'+str(sid)).json()
+        self.assertEqual(len(trail),5);self.assertNotIn('email',str(trail))
+        self.assertEqual([r['event'] for r in trail],['page_view','action_started','action_stalled','action_success','javascript_error'])
+
+    def test_retention_prunes_only_telemetry(self):
+        raw=telemetry.ClientEvent.model_validate(event()).model_dump();raw['created_at']=datetime.now(timezone.utc)-timedelta(days=91)
+        self.db.add(E(**raw));self.db.commit()
+        self.assertTrue(telemetry.store_events([telemetry.ClientEvent.model_validate(event()).model_dump()]))
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(E)),1)

@@ -95,6 +95,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     }
     if (USER_MANAGER_ROLES.includes(profile.role)) {
       management.push({ href: "/dashboard/users", label: "Users and roles", icon: ShieldCheck })
+      management.push({ href: "/dashboard/instrumentation", label: "System insights", icon: BarChart3 })
     }
 
     return [

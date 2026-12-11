@@ -1,3 +1,4 @@
+import { UsageInstrumentation } from "@/components/usage-instrumentation";
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
@@ -47,6 +48,7 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col font-sans">
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem disableTransitionOnChange>
+          <UsageInstrumentation />
           {children}
           <Toaster position="top-right" richColors />
         </ThemeProvider>

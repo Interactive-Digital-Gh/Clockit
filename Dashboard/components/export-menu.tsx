@@ -10,6 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { startTelemetryAction } from "@/lib/client-diagnostics"
 import { exportAttendanceReport } from "@/lib/export-utils"
 import type { AttendanceRecord, Employee } from "@/lib/types"
 
@@ -43,6 +44,7 @@ export function ExportMenu({ records, employees, dateRange, filenamePrefix = "at
       ? `${dateRange.start.toISOString().split("T")[0]}_to_${dateRange.end.toISOString().split("T")[0]}`
       : new Date().toISOString().split("T")[0]
 
+    const done = startTelemetryAction(`export_${exportFormat}`)
     try {
       await exportAttendanceReport(records, {
         format: exportFormat,
@@ -50,8 +52,10 @@ export function ExportMenu({ records, employees, dateRange, filenamePrefix = "at
         dateRange,
         employees,
       })
+      done()
       toast.success("Report exported", { description: `Your ${exportFormat.toUpperCase()} file has been downloaded.` })
     } catch (error) {
+      done(error)
       toast.error("Export failed", { description: error instanceof Error ? error.message : "Please try again." })
     }
   }

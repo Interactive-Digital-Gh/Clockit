@@ -1,43 +1,27 @@
-import { diagnosticEvents, diagnosticPage } from "@/lib/client-diagnostics"
-
-// A process-wide budget bounds log volume even for unauthenticated clients.
-let windowStart = Date.now()
-let count = 0
+/** Same-origin relay. Events contain no cookies, authorization, or request data. */
 export async function POST(request: Request) {
+  if (request.headers.get("x-clockit-telemetry") !== "1") return new Response(null, { status: 403 })
   const origin = request.headers.get("origin")
   try {
     if (!origin || new URL(origin).host !== request.headers.get("host")) return new Response(null, { status: 403 })
   } catch { return new Response(null, { status: 403 }) }
-  if (Date.now() - windowStart > 60_000) { windowStart = Date.now(); count = 0 }
-  if (++count > 120) return new Response(null, { status: 429 })
+  const reader = request.body?.getReader()
+  if (!reader) return new Response(null, { status: 400 })
+  const chunks: Uint8Array[] = []
+  let size = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.length
+    if (size > 32768) { await reader.cancel(); return new Response(null, { status: 413 }) }
+    chunks.push(value)
+  }
+  const body = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.length }
   try {
-    const reader = request.body?.getReader()
-    if (!reader) return new Response(null, { status: 400 })
-    let size = 0
-    const chunks: Uint8Array[] = []
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.length
-      if (size > 4096) { await reader.cancel(); return new Response(null, { status: 413 }) }
-      chunks.push(value)
-    }
-    const bytes = new Uint8Array(size)
-    let offset = 0
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length }
-    const data = JSON.parse(new TextDecoder().decode(bytes))
-    if (!diagnosticEvents.includes(data.event) || !/^[a-z0-9]{1,12}$/.test(data.reference)) return new Response(null, { status: 400 })
-    const ua = request.headers.get("user-agent") ?? ""
-    const browser = ua.match(/(?:Version|CriOS|Chrome|Firefox)\/[\d.]+/g)?.slice(0, 3) ?? []
-    console.warn("clockit.client", JSON.stringify({
-      time: new Date().toISOString(), event: data.event, reference: data.reference,
-      page: diagnosticPage(data.page), build: typeof data.build === "string" && /^[a-z0-9-]{1,40}$/.test(data.build) ? data.build : "unknown",
-      category: ["TypeError", "ReferenceError", "SyntaxError", "RangeError", "ChunkLoadError", "Error"].includes(data.category) ? data.category : "unknown",
-      frames: Array.isArray(data.frames) ? data.frames.filter((f: unknown) => typeof f === "string" && /^\/_next\/static\/[a-zA-Z0-9_./-]+(?::\d+(?::\d+)?)?$/.test(f)).slice(0, 5) : [],
-      status: Number.isInteger(data.status) && data.status >= 400 && data.status <= 599 ? data.status : undefined,
-      osVersion: ua.match(/(?:CPU (?:iPhone )?OS|Android) ([\d._]+)/)?.[1],
-      device: /iPhone|iPad/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : "other", browser,
-    }))
-    return new Response(null, { status: 204 })
-  } catch { return new Response(null, { status: 400 }) }
+    // Validation, rate limits, redaction and storage all live on the API.
+    const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010"}/telemetry/events`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": request.headers.get("x-forwarded-for")?.split(",")[0] ?? "unknown" }, body, cache: "no-store", signal: AbortSignal.timeout(4000) })
+    return new Response(null, { status: response.status, headers: { "Cache-Control": "no-store" } })
+  } catch { return new Response(null, { status: 503 }) }
 }

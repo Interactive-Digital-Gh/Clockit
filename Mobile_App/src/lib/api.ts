@@ -1,6 +1,7 @@
 // API client for the Clockit backend. Replaces the direct Supabase access the
 // app used to do. Auth is a bearer JWT kept in AsyncStorage.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { mobileAction } from './telemetry';
 
 // Set EXPO_PUBLIC_API_URL in Mobile_App/.env (e.g. https://clockit-api.yourdomain
 // in prod, or http://<your-laptop-LAN-IP>:8010 for local testing on the phone).
@@ -51,7 +52,7 @@ async function refreshAccessToken(): Promise<string | null> {
   }
 }
 
-async function apiFetch<T>(
+async function performApiFetch<T>(
   path: string,
   options: RequestInit = {},
   { authenticated = true, retry = true } = {},
@@ -73,7 +74,7 @@ async function apiFetch<T>(
     refreshInFlight = refreshInFlight ?? refreshAccessToken();
     const renewed = await refreshInFlight;
     refreshInFlight = null;
-    if (renewed) return apiFetch<T>(path, options, { retry: false });
+    if (renewed) return performApiFetch<T>(path, options, { retry: false });
   }
 
   if (!res.ok) {
@@ -89,6 +90,12 @@ async function apiFetch<T>(
 
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+async function apiFetch<T>(path: string, options: RequestInit = {}, authOptions: { authenticated?: boolean; retry?: boolean } = {}): Promise<T> {
+  const done = mobileAction(path, options.method ?? 'GET');
+  try { const value = await performApiFetch<T>(path, options, authOptions); done(); return value; }
+  catch (error) { done(error, error instanceof ApiError ? error.status : undefined); throw error; }
 }
 
 // --- Response shapes (subset of the backend schemas) ------------------------

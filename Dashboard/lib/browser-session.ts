@@ -1,3 +1,4 @@
+import { startTelemetryAction } from "@/lib/client-diagnostics"
 import { LEGACY_TOKEN_COOKIE, SESSION_COOKIE } from "@/lib/session"
 
 export class ApiError extends Error {
@@ -34,9 +35,16 @@ let cached: { session: string; token: string } | null = null
 let renewing: { session: string; result: Promise<string> } | null = null
 
 export async function signIn(method: "password" | "google", body: object) {
-  const { session, access_token } = await (await sessionRequest(method, body)).json()
-  cached = { session, token: access_token }
-  return access_token as string
+  const done = startTelemetryAction(method === "google" ? "sign_in_google" : "sign_in_password")
+  try {
+    const { session, access_token } = await (await sessionRequest(method, body)).json()
+    cached = { session, token: access_token }
+    done()
+    return access_token as string
+  } catch (error) {
+    done(error, error instanceof ApiError ? error.status : undefined)
+    throw error
+  }
 }
 
 export async function signOut() {

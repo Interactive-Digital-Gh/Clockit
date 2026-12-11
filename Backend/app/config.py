@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     # scan-to-clock-in flow against a local dashboard dev server.
     app_url: str = "https://clockit.interactivedigital.com.gh"
 
+    # Anonymous first-party usage/reliability capture.
+    telemetry_enabled: bool = True
+
     # --- Outbound email (SMTP) ------------------------------------------------
     # Gmail Workspace relay (same account VouchFlow/Nubiro/Sway use). Unset
     # smtp_host disables sending — the mailer becomes a no-op rather than an
