@@ -17,7 +17,7 @@ from sqlalchemy import func
 
 from ..config import get_settings
 from ..database import get_db
-from ..deps import get_current_admin, get_current_employee, get_principal, require_roles
+from ..deps import Principal, get_current_admin, get_current_employee, get_principal, require_roles
 from ..models import (
     ADMIN_ROLES,
     VIEW_ALL_ROLES,
@@ -36,6 +36,7 @@ from ..schemas import (
     ClockInRequest,
     LateReasonUpdate,
     PersonalSchedule,
+    WorkLocationNoteUpdate,
 )
 from ..services import attendance as svc
 from ..services.network import classify_location, get_client_ip
@@ -99,7 +100,7 @@ def clock_in(
         verified, source = True, "office_qr"
     return svc.clock_in(
         db,
-        emp.id,
+        emp,
         verification_method="qr" if body.qr_token is not None else "manual",
         location_verified=verified,
         verification_source=source,
@@ -112,10 +113,16 @@ def clock_in(
 
 @router.post("/clock-out", response_model=AttendanceOut)
 def clock_out(db: Session = Depends(get_db), emp: Employee = Depends(get_current_employee)):
+    return _clock_out(db, emp.id)
+
+
+def _clock_out(db: Session, employee_id: uuid.UUID) -> AttendanceRecord:
     try:
-        return svc.clock_out(db, emp.id)
+        return svc.clock_out(db, employee_id)
+    except svc.WorkLocationNoteRequired as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
 
 # --- Attendance QR token ----------------------------------------------------
@@ -287,7 +294,7 @@ def my_clock_in_as_profile(
         verified, source = True, "office_qr"
     return svc.clock_in(
         db,
-        emp.id,
+        emp,
         verification_method="qr" if body.qr_token is not None else "manual",
         location_verified=verified,
         verification_source=source,
@@ -301,10 +308,7 @@ def my_clock_in_as_profile(
 @router.post("/my/clock-out", response_model=AttendanceOut)
 def my_clock_out_as_profile(db: Session = Depends(get_db), prof: Profile = Depends(get_current_admin)):
     emp = svc.get_or_create_employee_for_profile(db, prof)
-    try:
-        return svc.clock_out(db, emp.id)
-    except ValueError as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+    return _clock_out(db, emp.id)
 
 
 @router.put("/my/{record_id}/late-reason", status_code=status.HTTP_204_NO_CONTENT)
@@ -323,6 +327,31 @@ def save_my_late_reason(
         .returning(AttendanceRecord.id)
     ) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Late attendance record not found.")
+    db.commit()
+
+
+@router.put("/records/{record_id}/work-location-note", status_code=status.HTTP_204_NO_CONTENT)
+def save_work_location_note(
+    record_id: uuid.UUID,
+    body: WorkLocationNoteUpdate,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    employee = principal.employee
+    if principal.profile is not None:
+        employee = profile_employee(db, principal.profile)
+    if employee is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Attendance record not found.")
+    record = db.scalar(
+        select(AttendanceRecord)
+        .where(AttendanceRecord.id == record_id, AttendanceRecord.employee_id == employee.id)
+        .with_for_update()
+    )
+    if record is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Attendance record not found.")
+    if record.work_location_note_required and not body.note:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter a work location note for this attendance day.")
+    record.work_location_note = body.note or None
     db.commit()
 
 

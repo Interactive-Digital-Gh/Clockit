@@ -17,7 +17,7 @@ from app.database import get_db
 from app.main import app
 from app.models import ALL_ROLES, Agency, AttendanceRecord, AttendanceSession, Employee, Profile, StaffWorkDay, TrafficDelegation
 from app.routers import reports
-from app.security import TYPE_ADMIN, create_access_token
+from app.security import TYPE_ADMIN, TYPE_EMPLOYEE, create_access_token
 from app.services import traffic
 from app.services.report_email import build_report, send_report
 
@@ -256,6 +256,101 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.assertEqual(arrival.json()["employee_id"], str(employee.id))
         self.assertIsNone(arrival.json()["clock_out_time"])
 
+    def test_staff_can_clock_in_on_office_and_home_days_then_save_a_location_note(self):
+        employee = self.new(
+            Employee, name="Pilot staff", email=self.member.email, agency=self.hq,
+            work_schedule={"starts_on": str(self.day), "weeks": [["office", "remote", "off", "off", "off", "off", "off"]]},
+        )
+        self.db.commit()
+        web = self.headers(self.member)
+        mobile = {"Authorization": "Bearer " + create_access_token(str(employee.id), TYPE_EMPLOYEE)}
+        with patch("app.services.attendance.datetime") as clock:
+            clock.now.return_value = self.when.replace(tzinfo=None)
+            at_offsite = self.client.post("/attendance/my/clock-in", headers=web, json={})
+            self.assertEqual(at_offsite.status_code, 200, at_offsite.text)
+            office_record = at_offsite.json()
+            self.assertFalse(office_record["location_verified"])
+            self.assertTrue(office_record["work_location_note_required"])
+            self.assertIsNone(office_record["work_location_note"])
+            self.assertIsNone(office_record["clock_out_time"])
+            roster = self.get(f"/traffic/day?day={self.day}", self.hr).json()["employees"]
+            row = next(row for row in roster if row["id"] == str(employee.id))
+            self.assertTrue(row["work_location_note_required"])
+            self.assertIsNone(row["work_location_note"])
+
+            clock.now.return_value += timedelta(hours=1)
+            for endpoint, headers in [("/attendance/my/clock-out", web), ("/attendance/clock-out", mobile)]:
+                blocked = self.client.post(endpoint, headers=headers)
+                self.assertEqual(blocked.status_code, 422, blocked.text)
+            self.assertIsNone(self.get("/attendance/my/today", self.member).json()["clock_out_time"])
+            path = f"/attendance/records/{office_record['id']}/work-location-note"
+            self.assertEqual(self.client.put(path, headers=web, json={"note": "   "}).status_code, 422)
+            self.assertEqual(self.client.put(path, headers=mobile, json={"note": "Working from home today"}).status_code, 204)
+            self.assertEqual(self.client.post("/attendance/my/clock-out", headers=web).status_code, 200)
+            self.assertEqual(self.client.put(path, headers=web, json={"note": None}).status_code, 422)
+
+            clock.now.return_value = self.when.replace(tzinfo=None) + timedelta(days=1)
+            remote_day = clock.now.return_value.date()
+            arrival = self.client.post("/attendance/clock-in", headers=mobile, json={})
+            self.assertEqual(arrival.status_code, 200, arrival.text)
+            record = arrival.json()
+            self.assertEqual(record["status"], "present")
+            self.assertFalse(record["work_location_note_required"])
+            self.assertIsNone(record["work_location_note"])
+
+            path = f"/attendance/records/{record['id']}/work-location-note"
+            note = "Working from home while waiting for a repair"
+            result = self.client.put(path, headers=mobile, json={"note": f"  {note}  "})
+            self.assertEqual(result.status_code, 204, result.text)
+            self.assertEqual(self.client.put(path, headers=web, json={"note": "x" * 501}).status_code, 422)
+            self.assertEqual(self.client.put(path, headers=self.headers(self.hr), json={"note": None}).status_code, 404)
+
+            personal = self.get("/attendance/my/today", self.member).json()
+            self.assertEqual(personal["work_location_note"], note)
+            self.assertEqual(personal["clock_in_time"], record["clock_in_time"])
+            self.assertIsNone(personal["late_reason"])
+            roster = self.get(f"/traffic/day?day={remote_day}", self.hr).json()["employees"]
+            row = next(row for row in roster if row["id"] == str(employee.id))
+            self.assertEqual(row["work_location_note"], note)
+            self.assertIsNone(row["work_day"]["reconciled_location"])
+
+            self.assertEqual(self.client.put(path, headers=web, json={"note": None}).status_code, 204)
+            history = self.client.get("/attendance/me/history", headers=mobile).json()
+            self.assertIsNone(history[0]["work_location_note"])
+            self.assertEqual(self.client.post("/attendance/clock-out", headers=mobile).status_code, 200)
+
+    def test_dated_office_assignment_requires_a_note_on_unverified_reentry(self):
+        employee = self.new(
+            Employee, name="Pilot staff", email=self.member.email, agency=self.hq,
+            work_schedule={"starts_on": str(self.day), "weeks": [["remote"] * 7]},
+        )
+        override = StaffWorkDay(employee_id=employee.id, day=self.day, planned_location="office",
+                                updated_at=self.when, revision=1)
+        self.db.add(override)
+        self.db.commit()
+        headers = self.headers(self.member)
+        with patch("app.services.attendance.datetime") as clock, patch("app.routers.attendance._current_qr_autorotate") as qr:
+            clock.now.return_value = self.when.replace(tzinfo=None)
+            qr.return_value.token = "valid"
+            first = self.client.post("/attendance/my/clock-in", headers=headers, json={"qr_token": "valid"})
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertTrue(first.json()["location_verified"])
+            self.assertFalse(first.json()["work_location_note_required"])
+            retry = self.client.post("/attendance/my/clock-in", headers=headers, json={})
+            self.assertFalse(retry.json()["work_location_note_required"])
+            self.assertEqual(len(retry.json()["sessions"]), 1)
+            self.assertEqual(self.client.post("/attendance/my/clock-out", headers=headers).status_code, 200)
+
+            clock.now.return_value += timedelta(hours=1)
+            second = self.client.post("/attendance/my/clock-in", headers=headers, json={})
+            self.assertEqual(second.status_code, 200, second.text)
+            self.assertEqual(second.json()["id"], first.json()["id"])
+            self.assertEqual(len(second.json()["sessions"]), 2)
+            self.assertTrue(second.json()["work_location_note_required"])
+            override.planned_location = "home"
+            self.db.commit()
+            self.assertTrue(self.get("/attendance/my/today", self.member).json()["work_location_note_required"])
+
     def test_personal_attendance_follows_the_employee_across_role_changes(self):
         weeks = [["office", "remote", "off_site", "office", "remote", "off", "off"]]
         employee = self.new(Employee, name="Team member", email=self.member.email, agency=self.hq,
@@ -273,6 +368,9 @@ class TrafficWorkspaceTests(unittest.TestCase):
                 self.assertEqual(arrival.status_code, 200, arrival.text)
                 self.assertEqual(arrival.json()["employee_id"], str(employee.id))
                 self.assertEqual(self.get("/attendance/my/today", self.member).json()["id"], arrival.json()["id"])
+                if arrival.json()["work_location_note_required"]:
+                    path = f"/attendance/records/{arrival.json()['id']}/work-location-note"
+                    self.assertEqual(self.client.put(path, headers=headers, json={"note": "Working remotely"}).status_code, 204)
                 clock.now.return_value = start + timedelta(hours=2)
                 departure = self.client.post("/attendance/my/clock-out", headers=headers)
                 self.assertEqual(departure.status_code, 200, departure.text)

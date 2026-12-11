@@ -116,12 +116,14 @@ class Employee(Base):
         modes = {"home": "remote", "client_program": "off_site"}
         return {row.day: modes.get(row.planned_location, row.planned_location) for row in self.planned_days}
 
+    def work_mode_on(self, day: date) -> str | None:
+        from .services.work_schedule import scheduled_mode
+        return self.assignments.get(day) or scheduled_mode(self.work_schedule, day)
+
     @property
     def expected_work_mode(self) -> str | None:
-        from .services.work_schedule import scheduled_mode
         from .services.attendance import today
-        day = today()
-        return self.assignments.get(day) or scheduled_mode(self.work_schedule, day)
+        return self.work_mode_on(today())
 
 
 class StaffWorkDay(Base):
@@ -156,6 +158,8 @@ class AttendanceRecord(Base):
     clock_out_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'present'"))
     late_reason: Mapped[str | None] = mapped_column(String(500))
+    work_location_note: Mapped[str | None] = mapped_column(String(500))
+    work_location_note_required: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     total_hours: Mapped[float | None] = mapped_column(Numeric(6, 2))
     verification_method: Mapped[str] = mapped_column(
         String, nullable=False, server_default=text("'manual'")

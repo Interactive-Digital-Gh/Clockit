@@ -16,6 +16,10 @@ from ..models import Agency, AttendanceRecord, AttendanceSession, Employee, Prof
 settings = get_settings()
 
 
+class WorkLocationNoteRequired(ValueError):
+    pass
+
+
 def today() -> date:
     return datetime.now(timezone.utc).date()
 
@@ -80,13 +84,12 @@ def get_or_create_employee_for_profile(db: Session, profile: Profile) -> Employe
     return emp
 
 
-def get_today_record(db: Session, employee_id) -> AttendanceRecord | None:
-    return db.scalar(
-        select(AttendanceRecord).where(
-            AttendanceRecord.employee_id == employee_id,
-            AttendanceRecord.date == today(),
-        )
+def get_today_record(db: Session, employee_id, *, day: date | None = None, for_update: bool = False) -> AttendanceRecord | None:
+    query = select(AttendanceRecord).where(
+        AttendanceRecord.employee_id == employee_id,
+        AttendanceRecord.date == (day or today()),
     )
+    return db.scalar(query.with_for_update() if for_update else query)
 
 
 def get_open_session(db: Session, attendance_record_id) -> AttendanceSession | None:
@@ -100,7 +103,7 @@ def get_open_session(db: Session, attendance_record_id) -> AttendanceSession | N
 
 def clock_in(
     db: Session,
-    employee_id,
+    employee: Employee,
     *,
     location_verified: bool = False,
     verification_source: str = "off_site",
@@ -116,12 +119,14 @@ def clock_in(
     a clock-out (leaving and coming back), tracked under the same day's
     record. Never blocks — the location fields record where it happened."""
     now = datetime.now(timezone.utc)
-    record = get_today_record(db, employee_id)
+    day = now.date()
+    record = get_today_record(db, employee.id, day=day, for_update=True)
+    if record is not None and get_open_session(db, record.id) is not None:
+        return record
+
+    note_required = not location_verified and employee.work_mode_on(day) == "office"
 
     if record is not None:
-        if get_open_session(db, record.id) is not None:
-            return record  # already clocked in — no-op
-
         db.add(
             AttendanceSession(
                 attendance_record_id=record.id,
@@ -136,15 +141,18 @@ def clock_in(
             )
         )
         record.clock_out_time = None  # back on-site
+        if note_required:
+            record.work_location_note_required = True
         db.commit()
         db.refresh(record)
         return record
 
     record = AttendanceRecord(
-        employee_id=employee_id,
-        date=today(),
+        employee_id=employee.id,
+        date=day,
         clock_in_time=now,
         status="late" if is_late(now) else "present",
+        work_location_note_required=note_required,
         verification_method=verification_method,
         location_verified=location_verified,
         verification_source=verification_source,
@@ -176,7 +184,7 @@ def clock_in(
 def clock_out(db: Session, employee_id) -> AttendanceRecord:
     """Closes today's open session and recomputes total_hours across all of
     today's sessions. Raises if nothing is currently open."""
-    record = get_today_record(db, employee_id)
+    record = get_today_record(db, employee_id, for_update=True)
     if record is None:
         raise ValueError("No open clock-in found for today.")
 
@@ -188,6 +196,8 @@ def clock_out(db: Session, employee_id) -> AttendanceRecord:
     open_session = next((s for s in sessions if s.clock_out_time is None), None)
     if open_session is None:
         raise ValueError("No open clock-in found for today.")
+    if record.work_location_note_required and not record.work_location_note:
+        raise WorkLocationNoteRequired("Save a work location note before clocking out.")
 
     now = datetime.now(timezone.utc)
     open_session.clock_out_time = now

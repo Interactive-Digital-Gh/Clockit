@@ -173,6 +173,8 @@ def traffic_day(day: date, response: Response, access: TrafficAccess = Depends(c
             clock_in=record.clock_in_time if record else None,
             clock_out=record.clock_out_time if record else None,
             status=record.status if record else None,
+            work_location_note=record.work_location_note if record else None,
+            work_location_note_required=record.work_location_note_required if record else False,
             work_day=StaffWorkDayOut.model_validate(work_day) if work_day else StaffWorkDayOut(),
         ))
     return TrafficDay(day=day, employees=rows)

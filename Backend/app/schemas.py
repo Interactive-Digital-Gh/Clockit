@@ -210,6 +210,10 @@ class LateReasonUpdate(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
+class WorkLocationNoteUpdate(BaseModel):
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None
+
+
 class AttendanceSessionOut(ORMModel):
     id: uuid.UUID
     clock_in_time: datetime
@@ -231,6 +235,8 @@ class AttendanceOut(ORMModel):
     clock_out_time: datetime | None = None
     status: str
     late_reason: str | None = None
+    work_location_note: str | None = None
+    work_location_note_required: bool = False
     total_hours: float | None = None
     verification_method: str
     location_verified: bool
@@ -473,6 +479,8 @@ class TrafficEmployee(BaseModel):
     clock_in: datetime | None
     clock_out: datetime | None
     status: str | None
+    work_location_note: str | None = None
+    work_location_note_required: bool = False
     work_day: StaffWorkDayOut
 
 
