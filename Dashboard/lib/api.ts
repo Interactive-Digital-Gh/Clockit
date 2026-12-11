@@ -63,6 +63,10 @@ export interface AttendanceQuery {
 
 // --- API -----------------------------------------------------------------
 export const api = {
+  instrumentationInsights: (days: number, question: string, signal?: AbortSignal) =>
+    apiFetch<{ answer: string; generated_at: string; days: number }>("/telemetry/insights", {
+      method: "POST", body: JSON.stringify({ days, question }), signal, cache: "no-store",
+    }),
   instrumentationReport: (days = 7) => apiFetch<InstrumentationReport>(`/telemetry/report?days=${days}`, { cache: "no-store" }),
   instrumentationSession: (reference: string) => apiFetch<InstrumentationSessionEvent[]>(`/telemetry/sessions/${reference}`, { cache: "no-store" }),
   // Auth

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import Date, String, case, cast, distinct, func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -119,3 +119,22 @@ def report(response: Response, days: int = Query(7, ge=1, le=90), db: Session = 
 def session(reference: UUID, response: Response, db: Session = Depends(get_db), _=Depends(it_only)):
     response.headers["Cache-Control"] = "private, no-store"
     return rows(db, select(E.created_at,E.event,E.page,E.feature,E.code,E.status,E.elapsed_ms,E.device,E.browser,E.build,E.frames).where(E.session_id==reference,E.created_at>=datetime.now(timezone.utc)-timedelta(days=90)).order_by(E.created_at,E.id).limit(200))
+
+
+class InsightQuestion(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    days: int = Field(default=7, ge=1, le=90)
+    question: str = Field(default='', max_length=1500)
+
+
+@router.post('/insights')
+def insights(body: InsightQuestion, response: Response, db: Session = Depends(get_db), admin=Depends(it_only)):
+    from ..services.insight_ai import budget, explain
+    response.headers['Cache-Control'] = 'private, no-store'
+    settings = get_settings()
+    if not settings.openai_api_key.get_secret_value():
+        raise HTTPException(503, 'AI insights is not configured. Ask IT to set the backend OpenAI key.')
+    if not budget.allow(str(admin.id)):
+        raise HTTPException(429, 'AI request limit reached. Wait at least 30 seconds and try later.', headers={'Retry-After':'30'})
+    data = report(response=response, days=body.days, db=db, _=admin)
+    return explain(data, body.question, settings)

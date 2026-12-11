@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal
 from uuid import UUID
 
-from pydantic import EmailStr
+from pydantic import EmailStr, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -53,6 +53,10 @@ class Settings(BaseSettings):
 
     # Anonymous first-party usage/reliability capture.
     telemetry_enabled: bool = True
+
+    # Backend only; never expose this key in dashboard build variables.
+    openai_api_key: SecretStr = SecretStr("")
+    openai_insights_model: str = "gpt-6.1-terra"
 
     # --- Outbound email (SMTP) ------------------------------------------------
     # Gmail Workspace relay (same account VouchFlow/Nubiro/Sway use). Unset

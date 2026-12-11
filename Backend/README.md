@@ -132,3 +132,23 @@ could spoof the header by talking to the app directly.
 - Set a strong `JWT_SECRET`, lock `CORS_ORIGINS` to the dashboard domain, and
   **set `DEV_MODE=false`** (dev-login is an auth bypass).
 - **You now own DB backups** (`pg_dump` cron) and patching — Supabase did this before.
+
+### AI system insights
+
+`POST /telemetry/insights` is restricted to IT/super administrators. Configure
+`OPENAI_API_KEY` and optionally `OPENAI_INSIGHTS_MODEL` (default `gpt-6.1-terra`)
+in the backend environment. Never put the key in `NEXT_PUBLIC_*` variables.
+The request accepts a period of 1–90 days and an optional question (1,500
+characters maximum). It rebuilds the aggregate report on the server and sends an
+explicit allowlist of metrics to OpenAI's Responses API with `store: false`.
+Employee records, anonymous references and raw session trails are excluded.
+Questions are sent as entered, so the UI asks administrators to omit personal
+details and secrets. Standard provider data policies still apply; `store: false`
+is not a promise of zero retention.
+
+Analysis runs only on request and cannot change Clockit. The response records the
+report timestamp and period. There are no automatic retries or background AI
+jobs. Calls are capped at 20 per hour per API worker, with a 30-second per-admin
+cooldown per worker (the total cap scales with worker count and resets on restart).
+Input/output sizes and network timeouts are bounded. No database migration is
+required. Existing report collection continues to work without an OpenAI key.

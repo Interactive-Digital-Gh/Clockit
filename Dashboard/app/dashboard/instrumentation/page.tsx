@@ -1,13 +1,14 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { Activity, AlertTriangle, CheckCircle2, RefreshCw, Sparkles, Users, Workflow } from "lucide-react"
+import { Activity, AlertTriangle, CheckCircle2, RefreshCw, Users, Workflow } from "lucide-react"
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { RequireRole } from "@/components/require-role"
 import { PageHeader } from "@/components/ui/page-header"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { api } from "@/lib/api"
+import { AiInsights } from "@/components/ai-insights"
 import { InsightHelp } from "@/components/insight-help"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { INSIGHT_COLUMNS, METRIC_HELP, SECTION_HELP, type InsightColumn } from "@/lib/instrumentation-help"
@@ -22,7 +23,7 @@ function Table({ columns, name, rows, empty = "No events in this period." }: { c
 function Section({ title, description, children }: { title: string; description: string; children: React.ReactNode }) {
   return <Card><CardHeader><CardTitle className="flex items-center justify-between gap-2"><h2>{title}</h2><InsightHelp label={title}>{description}</InsightHelp></CardTitle><p className="text-sm font-normal leading-relaxed text-muted-foreground">{description}</p></CardHeader><CardContent>{children}</CardContent></Card>
 }
-function InsightsGuide() {
+function InsightsGuide({ days, disabled }: { days: number; disabled: boolean }) {
   return <div className="grid gap-4 lg:grid-cols-2">
     <Card><CardHeader><CardTitle><h2>How to read this page</h2></CardTitle></CardHeader><CardContent className="space-y-3 text-sm leading-relaxed">
       <ol className="list-decimal space-y-2 pl-5">
@@ -32,11 +33,7 @@ function InsightsGuide() {
       </ol>
       <p className="text-muted-foreground">Hover, focus, or tap any question mark for an explanation. A session is a visit, not a person. <strong>1,000 ms = 1 second.</strong> A dash (—) means no measurement was received.</p>
     </CardContent></Card>
-    <Card className="border-brand/20 bg-brand-subtle/30"><CardHeader><CardTitle className="flex flex-wrap items-center justify-between gap-2"><h2 className="flex items-center gap-2"><Sparkles aria-hidden="true" className="size-5 text-brand" />AI insights</h2><span className="rounded-full border bg-background px-3 py-1 text-xs font-medium">Coming soon</span></CardTitle><p className="text-sm font-normal leading-relaxed text-muted-foreground">A future assistant will explain these numbers in plain language, highlight possible problems, and suggest what to investigate next.</p></CardHeader><CardContent className="space-y-3">
-      <label className="block text-sm font-medium">Ask about this report<textarea aria-label="Ask about this report (coming soon)" disabled rows={2} placeholder="For example: Where are people getting stuck, and what should we check first?" className="mt-2 block w-full resize-none rounded-xl border bg-background p-3 text-sm font-normal placeholder:text-muted-foreground disabled:cursor-not-allowed" /></label>
-      <Button disabled variant="outline"><Sparkles aria-hidden="true" className="mr-2 size-4" />Explain these insights</Button>
-      <p className="text-xs text-muted-foreground">AI analysis isn’t available yet. This box does not generate a summary or send report data to an AI service.</p>
-    </CardContent></Card>
+    <AiInsights key={days} days={days} disabled={disabled} />
   </div>
 }
 
@@ -86,7 +83,7 @@ function SystemInsights() {
       <label className="text-sm">Period <select className="ml-2 rounded-lg border bg-background p-2" value={days} onChange={(e) => setDays(Number(e.target.value))}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select></label>
       <Button variant="outline" disabled={loading} onClick={refresh}><RefreshCw className="mr-2 size-4" />{loading ? "Loading…" : "Refresh"}</Button>
     </PageHeader>
-    <InsightsGuide />
+    <InsightsGuide days={days} disabled={loading || !report || !!error} />
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">{error} <button className="underline" onClick={refresh}>Retry</button></p>}
     <details className="rounded-xl border bg-muted/30 p-4 text-sm text-muted-foreground"><summary className="cursor-pointer font-medium text-foreground">About this data and your privacy</summary><p className="mt-3 leading-relaxed">These are anonymous activity reports from Clockit, not a list of employees or a screen recording. No form contents, passwords, email addresses, QR values, or full URLs are collected. Events are kept for 90 days. Some reports may be blocked or lost, so the numbers may be incomplete. An unfinished action may mean someone left the app, rather than encountered a bug. API (server-call) measurements include mobile requests; mobile screen activity appears after the updated app is installed.</p></details>
     {!loading && report && !o?.first_event && <p className="rounded-xl border p-5">No telemetry yet. Data begins after this instrumentation is deployed and people reload the website or install the updated mobile app. Old server logs are not imported.</p>}
