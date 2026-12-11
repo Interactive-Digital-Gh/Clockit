@@ -9,7 +9,7 @@ const API_URL = process.env.EXPO_PUBLIC_API_URL ?? '';
 const TOKEN_KEY = '@attendance:token';
 const REFRESH_KEY = '@attendance:refresh_token';
 
-export type IssueCategory = 'technical' | 'missed_scan' | 'late_arrival' | 'time_correction';
+export type IssueCategory = 'general' | 'technical' | 'missed_scan' | 'late_arrival' | 'time_correction';
 
 export class ApiError extends Error {
   status: number;
@@ -161,7 +161,7 @@ export const api = {
   reportIssue: (details: string, category: IssueCategory) =>
     apiFetch<void>('/issues', {
       method: 'POST',
-      body: JSON.stringify({ details, source: 'Mobile app', category: category === 'technical' ? undefined : category }),
+      body: JSON.stringify({ details, source: 'Mobile app', category }),
     }),
   /** Exchange a Google ID token (from native Google Sign-In) for our JWT. */
   googleLoginEmployee: (idToken: string) =>

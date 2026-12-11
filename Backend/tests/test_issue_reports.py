@@ -78,22 +78,22 @@ class IssueReportTests(unittest.TestCase):
             response = self.client.post("/issues", json={"details": "Example", "source": "Dashboard"})
             self.assertEqual(response.status_code, 502)
 
-    def test_attendance_requests_are_disabled_until_group_hr_is_configured(self):
+    def test_confirmed_attendance_recipients_do_not_require_an_env_override(self):
         self.assertIn(self.client.get("/issues/options").status_code, (401, 403))
         app.dependency_overrides[get_principal] = lambda: Principal(
             type="admin", profile=SimpleNamespace(full_name="Tester", email="tester@example.org")
         )
-        with patch.object(issues.get_settings(), "group_hr_email", ""), patch.object(issues, "send_email") as send:
+        with patch.object(issues.get_settings(), "group_hr_email", ""), patch.object(issues, "send_email", return_value=True) as send:
             options = self.client.get("/issues/options")
-            self.assertEqual(options.json(), {"attendance_available": False})
+            self.assertEqual(options.json(), {"attendance_available": True})
             self.assertIn("no-store", options.headers["cache-control"])
             response = self.client.post("/issues", json={
                 "category": "time_correction", "details": "Shift details", "source": "Dashboard",
             })
-            self.assertEqual(response.status_code, 503)
-            send.assert_not_called()
+            self.assertEqual(response.status_code, 204)
+            self.assertEqual(send.call_args.kwargs["to"], issues.GENERAL_RECIPIENTS)
 
-    def test_attendance_requests_go_only_to_group_hr(self):
+    def test_attendance_requests_go_to_confirmed_contacts(self):
         app.dependency_overrides[get_principal] = lambda: Principal(
             type="employee", employee=SimpleNamespace(name="Mobile Tester", email="mobile@example.org")
         )
@@ -106,10 +106,26 @@ class IssueReportTests(unittest.TestCase):
                         "category": category, "details": "Shift details", "source": "Mobile app",
                     })
                     self.assertEqual(response.status_code, 204, response.text)
-                    self.assertEqual(send.call_args.kwargs["to"], "group.hr@example.org")
+                    self.assertEqual(send.call_args.kwargs["to"], ("marion.baddoo@interactivedigital.com.gh", "grace.ashong@interactivedigital.com.gh", "tools@interactivedigital.com.gh"))
                     self.assertIn(label, send.call_args.kwargs["subject"])
                     self.assertIn("mobile@example.org", send.call_args.kwargs["body"])
                     self.assertIn(label.upper(), send.call_args.kwargs["html"])
+
+    def test_general_and_technical_have_separate_recipients(self):
+        for category, expected in [
+            ("general", ("marion.baddoo@interactivedigital.com.gh", "grace.ashong@interactivedigital.com.gh", "tools@interactivedigital.com.gh")),
+            ("technical", ("blaise.mennia@interactivedigital.com.gh", "felix.sowah@interactivedigital.com.gh", "tools@interactivedigital.com.gh")),
+        ]:
+            for source in ["Dashboard", "Mobile app"]:
+                with self.subTest(category=category, source=source), patch.object(issues, "send_email", return_value=True) as send:
+                    app.dependency_overrides[get_principal] = lambda: Principal(type="admin", profile=SimpleNamespace(full_name="Reporter", email="reporter@example.org"))
+                    response = self.client.post("/issues", json={"category":category,"details":"Example report","source":source})
+                    self.assertEqual(response.status_code,204,response.text)
+                    self.assertEqual(send.call_args.kwargs["to"],expected)
+                    if category == "technical":
+                        self.assertIn("Technical / application issue",send.call_args.kwargs["subject"])
+                        self.assertIn("TECHNICAL / APPLICATION ISSUE",send.call_args.kwargs["html"])
+
 
 
 class IssueMailDeliveryTests(unittest.TestCase):

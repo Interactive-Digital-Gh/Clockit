@@ -19,17 +19,18 @@ import { api, type IssueCategory } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 const ISSUE_TYPES: { value: IssueCategory; label: string; icon: LucideIcon }[] = [
-  { value: "technical", label: "App issue or feedback", icon: SlidersHorizontal },
+  { value: "general", label: "App issue or feedback", icon: MessageSquareText },
   { value: "missed_scan", label: "Missed scan", icon: ScanLine },
   { value: "late_arrival", label: "Late arrival", icon: ClockAlert },
   { value: "time_correction", label: "Time correction", icon: Clock3 },
+  { value: "technical", label: "Technical / app issue", icon: SlidersHorizontal },
 ]
 const DETAILS_LIMIT = 3000
 
 export function ReportIssueDialog({
   source,
   trigger,
-  initialCategory = "technical",
+  initialCategory = "general",
 }: {
   source: "Dashboard"
   trigger: ReactElement
@@ -42,8 +43,8 @@ export function ReportIssueDialog({
   const [hrAvailable, setHrAvailable] = useState<boolean | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState("")
-  const attendance = category !== "technical"
-  const destination = attendance ? "hr" : "tech"
+  const attendance = ["missed_scan", "late_arrival", "time_correction"].includes(category)
+  const destination = category === "technical" ? "tech" : "hr"
   const details = drafts[destination]
   const canSend = !sending && !!details.trim() && (!attendance || hrAvailable === true)
 
@@ -65,7 +66,7 @@ export function ReportIssueDialog({
       await api.reportIssue(details.trim(), source, category)
       setDrafts((current) => ({ ...current, [destination]: "" }))
       setOpen(false)
-      toast.success(attendance ? "Attendance request sent to Group HR." : "Issue report sent.")
+      toast.success(category === "technical" ? "Technical report sent to Blaise, Felix and Tools." : "Report sent to Marion, Grace-Maud and Tools.")
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Couldn’t send the report. Try again.")
     } finally {
@@ -153,15 +154,14 @@ export function ReportIssueDialog({
                 onChange={(event) => setDrafts((current) => ({ ...current, [destination]: event.target.value }))}
               />
             </div>
-            {attendance && (
-              <p role="status" className={cn("flex items-start gap-2 rounded-2xl px-3.5 py-3 text-[13px] leading-[18px]",
-                hrAvailable === false ? "bg-warning-bg text-warning-text" : "bg-brand-subtle text-brand")}>
+            <p role="status" className={cn("flex items-start gap-2 rounded-2xl px-3.5 py-3 text-[13px] leading-[18px]",
+                attendance && hrAvailable === false ? "bg-warning-bg text-warning-text" : "bg-brand-subtle text-brand")}>
                 <Info aria-hidden="true" className="size-4 shrink-0" />
-                {hrAvailable === true ? "This request goes to Group HR."
-                  : hrAvailable === null ? "Checking Group HR availability…"
-                  : "Group HR reporting is awaiting a confirmed email address."}
-              </p>
-            )}
+                {category === "technical" ? "This report goes to Blaise, Felix and Tools."
+                  : !attendance || hrAvailable === true ? "This report goes to Marion, Grace-Maud and Tools."
+                  : hrAvailable === null ? "Checking report availability…"
+                  : "Couldn’t check report availability. Close and reopen this form to retry."}
+            </p>
             {error && (
               <p role="alert" className="flex items-start gap-2.5 rounded-2xl bg-danger-bg px-3.5 py-3 text-sm leading-5 text-danger-text">
                 <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
@@ -173,7 +173,7 @@ export function ReportIssueDialog({
             <DialogClose render={<Button type="button" variant="outline" size="lg" />} disabled={sending}>Cancel</DialogClose>
             <Button type="submit" size="lg" className="btn-action" disabled={!canSend}>
               {sending ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Send aria-hidden="true" />}
-              {sending ? "Sending…" : attendance ? "Send to Group HR" : "Send report"}
+              {sending ? "Sending…" : category === "technical" ? "Send to IT" : "Send report"}
             </Button>
           </div>
         </form>

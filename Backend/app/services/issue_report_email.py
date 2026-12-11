@@ -95,6 +95,7 @@ def render_issue_email(
     app_url: str,
     *,
     category: str | None = None,
+    technical: bool = False,
 ) -> tuple[str, dict[str, bytes]]:
     images = {CLOCKIT_MARK: (ASSETS / "clockit-mark.png").read_bytes()}
     if brand.png:
@@ -109,8 +110,8 @@ def render_issue_email(
     report_text = escape(details.replace("\r\n", "\n").replace("\r", "\n")).replace("\n", "<br>")
     dashboard = escape(app_url.rstrip("/") + "/dashboard")
     company_header = _company_header(brand)
-    heading = "Attendance request" if category else "New issue report"
-    details_label = escape(category.upper()) if category else "REPORT DETAILS"
+    heading = "Attendance request" if category else "Technical / application issue" if technical else "New issue report"
+    details_label = escape(category.upper()) if category else "TECHNICAL / APPLICATION ISSUE" if technical else "REPORT DETAILS"
 
     html = f"""<!doctype html>
 <html lang="en">

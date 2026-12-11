@@ -19,7 +19,12 @@ RECIPIENTS = (
     "felix.sowah@interactivedigital.com.gh",
     "tools@interactivedigital.com.gh",
 )
-IssueCategory = Literal["technical", "missed_scan", "late_arrival", "time_correction"]
+GENERAL_RECIPIENTS = (
+    "marion.baddoo@interactivedigital.com.gh",
+    "grace.ashong@interactivedigital.com.gh",
+    "tools@interactivedigital.com.gh",
+)
+IssueCategory = Literal["general", "technical", "missed_scan", "late_arrival", "time_correction"]
 ATTENDANCE_CATEGORIES = {
     "missed_scan": "Missed scan",
     "late_arrival": "Late arrival",
@@ -42,7 +47,7 @@ class IssueOptions(BaseModel):
 @router.get("/options", response_model=IssueOptions)
 def issue_options(response: Response, _principal: Principal = Depends(get_principal)):
     response.headers["Cache-Control"] = "private, no-store"
-    return IssueOptions(attendance_available=bool(get_settings().group_hr_email))
+    return IssueOptions(attendance_available=bool(GENERAL_RECIPIENTS))
 
 
 @router.post("", status_code=status.HTTP_204_NO_CONTENT)
@@ -60,14 +65,13 @@ def report_issue(
 
     settings = get_settings()
     attendance_category = ATTENDANCE_CATEGORIES.get(report.category)
-    if attendance_category and not settings.group_hr_email:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Group HR reporting is awaiting a confirmed email address.")
+    technical = report.category == "technical"
 
     reference = uuid4().hex[:10]
     brand = reporting_brand(db, principal)
     html, images = render_issue_email(
         reporter, email, report.source, report.details, reference, brand, settings.app_url,
-        category=attendance_category,
+        category=attendance_category, technical=technical,
     )
     fields = [
         f"Reported by: {reporter} ({email or 'no email on file'})",
@@ -76,20 +80,20 @@ def report_issue(
     ]
     if brand.name:
         fields.append(f"Company: {brand.name}")
-    title = "Clockit attendance request" if attendance_category else "Clockit issue report"
-    if attendance_category:
-        fields.append(f"Category: {attendance_category}")
+    title = "Clockit attendance request" if attendance_category else "Clockit technical / application issue" if technical else "Clockit issue report"
+    category_label = attendance_category or ("Technical / application issue" if technical else "General issue / feedback")
+    fields.append(f"Category: {category_label}")
     body = "\n".join([title, *fields, "", report.details])
     if not send_email(
-        to=settings.group_hr_email if attendance_category else RECIPIENTS,
-        subject=f"{title} — {attendance_category or report.source}",
+        to=RECIPIENTS if technical else GENERAL_RECIPIENTS,
+        subject=f"{title} — {category_label}",
         body=body,
         html=html,
         inline_images=images,
         local_sender="Clockit <tools@interactivedigital.com.gh>",
     ):
         detail = (
-            "Clockit couldn’t send your attendance request to Group HR. Try again."
+            "Clockit couldn’t send your attendance request. Try again."
             if attendance_category else "Clockit couldn’t send your report. Try again or contact Blaise directly."
         )
         raise HTTPException(

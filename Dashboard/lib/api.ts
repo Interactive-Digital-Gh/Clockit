@@ -9,7 +9,7 @@ import type { PersonalSchedule, ScheduleWeek, StaffLocation, WorkPattern } from 
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010"
 
-export type IssueCategory = "technical" | "missed_scan" | "late_arrival" | "time_correction"
+export type IssueCategory = "general" | "technical" | "missed_scan" | "late_arrival" | "time_correction"
 
 async function apiResponse(path: string, options: RequestInit = {}): Promise<Response> {
   const send = (token: string | null) => fetch(API_URL + path, {
@@ -78,7 +78,7 @@ export const api = {
   reportIssue: (details: string, source: "Dashboard", category: IssueCategory) =>
     apiFetch<void>("/issues", {
       method: "POST",
-      body: JSON.stringify({ details, source, category: category === "technical" ? undefined : category }),
+      body: JSON.stringify({ details, source, category }),
     }),
   logout: signOut,
   me: () => apiFetch<Profile>("/profiles/me", { cache: "no-store" }),

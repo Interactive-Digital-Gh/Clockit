@@ -10,10 +10,11 @@ import { api, type IssueCategory } from '../lib/api';
 
 const APP_VERSION = '1.0.0';
 const ISSUE_OPTIONS: { category: IssueCategory; label: string }[] = [
-  { category: 'technical', label: 'Technical issue or feedback' },
+  { category: 'general', label: 'App issue or feedback' },
   { category: 'missed_scan', label: 'Missed scan' },
   { category: 'late_arrival', label: 'Late arrival' },
   { category: 'time_correction', label: 'Time correction' },
+  { category: 'technical', label: 'Technical / app issue' },
 ];
 
 const FAQ = [
@@ -23,7 +24,7 @@ const FAQ = [
   },
   {
     q: 'What if I forget to clock out?',
-    a: 'Open Report an issue and choose Time correction to send a request to Group HR.',
+    a: 'Open Report an issue and choose Time correction to send a request to Marion, Grace-Maud and Tools.',
   },
   {
     q: 'My clock-in failed. What should I do?',
@@ -64,13 +65,13 @@ export default function HelpSupportScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const [showIssueForm, setShowIssueForm] = useState(false);
-  const [category, setCategory] = useState<IssueCategory>('technical');
+  const [category, setCategory] = useState<IssueCategory>('general');
   const [drafts, setDrafts] = useState({ tech: '', hr: '' });
   const [hrAvailable, setHrAvailable] = useState<boolean | null>(null);
   const [sending, setSending] = useState(false);
   const [issueError, setIssueError] = useState('');
-  const attendance = category !== 'technical';
-  const destination = attendance ? 'hr' : 'tech';
+  const attendance = ['missed_scan', 'late_arrival', 'time_correction'].includes(category);
+  const destination = category === 'technical' ? 'tech' : 'hr';
   const details = drafts[destination];
   const canSend = !sending && !!details.trim() && (!attendance || hrAvailable === true);
 
@@ -91,7 +92,7 @@ export default function HelpSupportScreen() {
       await api.reportIssue(details.trim(), category);
       setDrafts((current) => ({ ...current, [destination]: '' }));
       setShowIssueForm(false);
-      Alert.alert(attendance ? 'Attendance request sent to Group HR' : 'Issue report sent');
+      Alert.alert(category === 'technical' ? 'Technical report sent to Blaise, Felix and Tools' : 'Report sent to Marion, Grace-Maud and Tools');
     } catch (reason) {
       setIssueError(reason instanceof Error ? reason.message : 'Couldn’t send the report. Try again.');
     } finally {
@@ -175,12 +176,13 @@ export default function HelpSupportScreen() {
                 <View style={styles.issueGuidance}>
                   <Text style={styles.issueHint}>Include the shift date, expected and actual times, work location, and what happened.</Text>
                   <Text accessibilityLiveRegion="polite" style={styles.issueHint}>
-                    {hrAvailable === true ? 'This request goes to Group HR.'
-                      : hrAvailable === null ? 'Checking Group HR reporting availability…'
-                      : 'Group HR reporting is awaiting a confirmed email address.'}
+                    {hrAvailable === true ? 'This request goes to Marion, Grace-Maud and Tools.'
+                      : hrAvailable === null ? 'Checking report availability…'
+                      : 'Couldn’t check report availability. Reopen the form to retry.'}
                   </Text>
                 </View>
               )}
+              {!attendance && <Text style={styles.issueHint}>{category === 'technical' ? 'This report goes to Blaise, Felix and Tools.' : 'This report goes to Marion, Grace-Maud and Tools.'}</Text>}
               <Text style={styles.issueLabel}>Details</Text>
               <TextInput
                 accessibilityLabel="Issue details"
@@ -201,7 +203,7 @@ export default function HelpSupportScreen() {
                 disabled={!canSend}
                 onPress={sendReport}
               >
-                {sending ? <ActivityIndicator color="#fff" /> : <Text style={styles.issueSubmitLabel}>{attendance ? 'Send to Group HR' : 'Send report'}</Text>}
+                {sending ? <ActivityIndicator color="#fff" /> : <Text style={styles.issueSubmitLabel}>{category === 'technical' ? 'Send to IT' : 'Send report'}</Text>}
               </TouchableOpacity>
             </View>
           )}
