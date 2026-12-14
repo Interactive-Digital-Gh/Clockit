@@ -1,5 +1,5 @@
 """First-party telemetry ingestion and an IT-only aggregate report."""
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -11,7 +11,7 @@ from ..config import get_settings
 from ..database import get_db
 from ..deps import require_roles
 from ..telemetry_models import TelemetryEvent as E
-from ..services.telemetry import EventBatch, ERROR_EVENTS, limiter, store_events
+from ..services.telemetry import EventBatch, ERROR_EVENTS, RETENTION_DAYS, limiter, store_events
 from ..services.network import get_client_ip
 
 router = APIRouter(prefix='/telemetry', tags=['telemetry'])
@@ -49,12 +49,35 @@ def rows(db, stmt):
     return [dict(r._mapping) for r in db.execute(stmt)]
 
 
+def report_window(now: datetime, days: int, date_from: date | None, date_to: date | None) -> tuple[datetime, datetime, int]:
+    if date_from is None and date_to is None:
+        return now - timedelta(days=days), now, days
+    if date_from is None or date_to is None:
+        raise HTTPException(422, 'Choose both a start date and an end date.')
+    oldest = now - timedelta(days=RETENTION_DAYS)
+    if not oldest.date() <= date_from <= date_to <= now.date():
+        raise HTTPException(422, 'Choose dates in order within the 90-day telemetry retention window (UTC).')
+    start = datetime.combine(date_from, time.min, tzinfo=timezone.utc)
+    end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=timezone.utc)
+    return max(start, oldest), min(end, now), (date_to - date_from).days + 1
+
+
 @router.get('/report')
-def report(response: Response, days: int = Query(7, ge=1, le=90), db: Session = Depends(get_db), _=Depends(it_only)):
+def report(
+    response: Response,
+    days: int = Query(7, ge=1, le=RETENTION_DAYS),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    db: Session = Depends(get_db),
+    _=Depends(it_only),
+):
     response.headers["Cache-Control"] = "private, no-store"
     now = datetime.now(timezone.utc)
-    start = now - timedelta(days=days)
-    window = E.created_at >= start
+    return build_report(db, now, *report_window(now, days, date_from, date_to))
+
+
+def build_report(db: Session, now: datetime, start: datetime, end: datetime, days: int):
+    window = (E.created_at >= start) & (E.created_at < end)
     client = E.source != 'api'
     error = E.event.in_(ERROR_EVENTS)
     overview = rows(db, select(
@@ -96,7 +119,7 @@ def report(response: Response, days: int = Query(7, ge=1, le=90), db: Session = 
     flows = rows(db, select(attempts.c.feature, func.count().label('attempts'),
         func.sum(case((attempts.c.completed > 0,1),else_=0)).label('completed'),
         func.sum(case(((attempts.c.completed == 0) & (attempts.c.failed > 0),1),else_=0)).label('failed'),
-        func.sum(case(((attempts.c.completed == 0) & (attempts.c.failed == 0) & (attempts.c.cancelled == 0) & (attempts.c.started <= now-timedelta(minutes=2)),1),else_=0)).label('incomplete'),
+        func.sum(case(((attempts.c.completed == 0) & (attempts.c.failed == 0) & (attempts.c.cancelled == 0) & (attempts.c.started <= end-timedelta(minutes=2)),1),else_=0)).label('incomplete'),
         func.sum(case((attempts.c.slow > 0,1),else_=0)).label('slow'),
         func.sum(case((attempts.c.cancelled > 0,1),else_=0)).label('cancelled'),
     ).where(attempts.c.started.is_not(None)).group_by(attempts.c.feature).order_by(func.count().desc()))
@@ -117,18 +140,20 @@ def report(response: Response, days: int = Query(7, ge=1, le=90), db: Session = 
         func.count().filter((E.source=='api') & (E.status>=500)).label('server_errors'),
     ).where(window).group_by(cast(func.timezone('UTC',E.created_at),Date)).order_by(cast(func.timezone('UTC',E.created_at),Date)))
     devices = rows(db, select(E.device,E.browser,func.count(distinct(E.session_id)).label('sessions'),func.count(distinct(E.session_id)).filter(error).label('affected_sessions')).where(window,client).group_by(E.device,E.browser).order_by(func.count(distinct(E.session_id)).desc()).limit(20))
-    return dict(overview=overview,pages=pages,features=features,flows=flows,errors=errors,api_routes=api_routes,trend=trend,devices=devices,generated_at=now,days=days,retention_days=90,capture_enabled=get_settings().telemetry_enabled)
+    return dict(overview=overview,pages=pages,features=features,flows=flows,errors=errors,api_routes=api_routes,trend=trend,devices=devices,generated_at=now,period_start=start,period_end=end,days=days,retention_days=RETENTION_DAYS,capture_enabled=get_settings().telemetry_enabled)
 
 
 @router.get('/sessions/{reference}')
 def session(reference: UUID, response: Response, db: Session = Depends(get_db), _=Depends(it_only)):
     response.headers["Cache-Control"] = "private, no-store"
-    return rows(db, select(E.created_at,E.event,E.page,E.feature,E.code,E.status,E.elapsed_ms,E.device,E.browser,E.build,E.frames).where(E.session_id==reference,E.created_at>=datetime.now(timezone.utc)-timedelta(days=90)).order_by(E.created_at,E.id).limit(200))
+    return rows(db, select(E.created_at,E.event,E.page,E.feature,E.code,E.status,E.elapsed_ms,E.device,E.browser,E.build,E.frames).where(E.session_id==reference,E.created_at>=datetime.now(timezone.utc)-timedelta(days=RETENTION_DAYS)).order_by(E.created_at,E.id).limit(200))
 
 
 class InsightQuestion(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    days: int = Field(default=7, ge=1, le=90)
+    days: int = Field(default=7, ge=1, le=RETENTION_DAYS)
+    date_from: date | None = None
+    date_to: date | None = None
     question: str = Field(default='', max_length=1500)
 
 
@@ -136,10 +161,12 @@ class InsightQuestion(BaseModel):
 def insights(body: InsightQuestion, response: Response, db: Session = Depends(get_db), admin=Depends(it_only)):
     from ..services.insight_ai import budget, explain
     response.headers['Cache-Control'] = 'private, no-store'
+    now = datetime.now(timezone.utc)
+    window = report_window(now, body.days, body.date_from, body.date_to)
     settings = get_settings()
     if not settings.openai_api_key.get_secret_value():
         raise HTTPException(503, 'AI insights is not configured. Ask IT to set the backend OpenAI key.')
     if not budget.allow(str(admin.id)):
         raise HTTPException(429, 'AI request limit reached. Wait at least 30 seconds and try later.', headers={'Retry-After':'30'})
-    data = report(response=response, days=body.days, db=db, _=admin)
+    data = build_report(db, now, *window)
     return explain(data, body.question, settings)

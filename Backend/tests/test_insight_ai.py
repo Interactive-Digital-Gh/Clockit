@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -16,7 +16,8 @@ from app.services import insight_ai
 
 
 def sample():
-    return dict(days=7, generated_at=datetime.now(timezone.utc), capture_enabled=True,
+    now = datetime.now(timezone.utc)
+    return dict(days=7, generated_at=now, period_start=now - timedelta(days=7), period_end=now, capture_enabled=True,
                 overview=dict(sessions=10, affected_sessions=2, distinct_users=4, staff_users=3, admin_users=1, first_user_event='2026-12-11T09:00:00Z', email='private@example.test', user_key='private-user-code'),
                 pages=[],features=[],flows=[],api_routes=[],trend=[],devices=[],
                 errors=[dict(page='/scan', count=2, reference='private-reference', frames=['secret'], build='private-build')])
@@ -36,6 +37,8 @@ class InsightAiTests(unittest.TestCase):
             self.assertNotIn(private, str(payload))
         self.assertFalse(payload['store'])
         self.assertIn('\"distinct_users\":4',payload['input'])
+        self.assertIn('"period_start":', payload['input'])
+        self.assertIn('"period_end":', payload['input'])
         self.assertEqual(payload['max_output_tokens'],2000)
         self.assertIn('Two of ten', result['answer'])
         self.assertEqual(post.call_args.args[0],'https://api.openai.com/v1/responses')
@@ -97,12 +100,38 @@ class InsightEndpointTests(unittest.TestCase):
     def test_report_is_built_server_side_and_rate_limited(self):
         for role in ['it','super_admin']:
             self.identity(role)
-            with patch.object(get_settings(),'openai_api_key',SecretStr('secret')), patch('app.routers.telemetry.report',return_value=sample()) as report, patch.object(insight_ai.budget,'allow',return_value=True), patch.object(insight_ai,'explain',return_value=dict(answer='Example',days=7,generated_at='2026-12-11')) as explain:
+            with patch.object(get_settings(),'openai_api_key',SecretStr('secret')), patch('app.routers.telemetry.build_report',return_value=sample()) as report, patch.object(insight_ai.budget,'allow',return_value=True), patch.object(insight_ai,'explain',return_value=dict(answer='Example',days=7,generated_at='2026-12-11')) as explain:
                 r=self.client.post('/telemetry/insights',json={'days':30,'question':'Explain'})
                 self.assertEqual(r.status_code,200,r.text)
                 self.assertEqual(r.headers['cache-control'],'private, no-store')
-                self.assertEqual(report.call_args.kwargs['days'],30)
+                _, now, start, end, days = report.call_args.args
+                self.assertEqual((start, end, days), (now - timedelta(days=30), now, 30))
                 self.assertEqual(explain.call_args.args[1],'Explain')
         with patch.object(get_settings(),'openai_api_key',SecretStr('secret')), patch.object(insight_ai.budget,'allow',return_value=False), patch.object(insight_ai,'explain') as explain:
             self.assertEqual(self.client.post('/telemetry/insights',json={}).status_code,429)
             explain.assert_not_called()
+
+    def test_report_and_ai_use_the_same_calendar_window(self):
+        self.identity('it')
+        now = datetime(2026, 12, 14, 12, tzinfo=timezone.utc)
+        dates = {'date_from': '2026-12-13', 'date_to': '2026-12-13'}
+        with patch('app.routers.telemetry.datetime', wraps=datetime) as clock, \
+             patch.object(get_settings(), 'openai_api_key', SecretStr('secret')), \
+             patch('app.routers.telemetry.build_report', return_value=sample()) as report, \
+             patch.object(insight_ai.budget, 'allow', return_value=True), \
+             patch.object(insight_ai, 'explain', return_value={'answer': 'Example'}):
+            clock.now.return_value = now
+            self.assertEqual(self.client.get('/telemetry/report', params=dates).status_code, 200)
+            self.assertEqual(self.client.post('/telemetry/insights', json=dates).status_code, 200)
+            expected = (None, now, datetime(2026, 12, 13, tzinfo=timezone.utc),
+                        datetime(2026, 12, 14, tzinfo=timezone.utc), 1)
+            self.assertEqual([call.args for call in report.call_args_list], [expected, expected])
+            for invalid in [
+                {'date_from': dates['date_from']},
+                {**dates, 'date_from': '2026-12-14'},
+                {**dates, 'date_to': '2026-12-15'},
+                {**dates, 'date_from': '2026-01-01'},
+            ]:
+                self.assertEqual(self.client.get('/telemetry/report', params=invalid).status_code, 422)
+                self.assertEqual(self.client.post('/telemetry/insights', json=invalid).status_code, 422)
+            self.assertEqual(report.call_count, 2)

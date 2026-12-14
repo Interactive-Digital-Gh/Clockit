@@ -135,6 +135,29 @@ class TelemetryPostgresTests(unittest.TestCase):
         self.assertTrue(telemetry.store_events([telemetry.ClientEvent.model_validate(event()).model_dump()]))
         self.assertEqual(self.db.scalar(select(func.count()).select_from(E)),1)
 
+    def test_calendar_report_filters_both_midnight_boundaries(self):
+        now = datetime(2026, 12, 14, 12, tzinfo=timezone.utc)
+        today = now.replace(hour=0)
+        yesterday = today - timedelta(days=1)
+        for timestamp in [yesterday - timedelta(microseconds=1), yesterday,
+                          today - timedelta(microseconds=1), today, now + timedelta(seconds=1)]:
+            raw = telemetry.ClientEvent.model_validate(event()).model_dump()
+            self.db.add(E(**raw, created_at=timestamp))
+        self.db.commit()
+        with patch('app.routers.telemetry.datetime', wraps=datetime) as clock:
+            clock.now.return_value = now
+            yesterday_date, today_date = yesterday.date(), today.date()
+            for start, end, expected in [
+                (yesterday_date, yesterday_date, [(str(yesterday_date), 2)]),
+                (today_date, today_date, [(str(today_date), 1)]),
+                (yesterday_date, today_date, [(str(yesterday_date), 2), (str(today_date), 1)]),
+            ]:
+                result = self.client.get('/telemetry/report', params={'date_from': start, 'date_to': end})
+                self.assertEqual(result.status_code, 200, result.text)
+                data = result.json()
+                self.assertEqual(data['overview']['page_views'], sum(views for _, views in expected))
+                self.assertEqual([(row['day'], row['views']) for row in data['trend']], expected)
+
     def test_distinct_users_deduplicate_visits_days_and_account_roles(self):
         from app.services.telemetry_identity import attach_identity
         from starlette.requests import Request

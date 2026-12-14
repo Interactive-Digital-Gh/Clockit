@@ -13,6 +13,8 @@ from sqlalchemy.dialects.postgresql import insert
 from ..database import SessionLocal
 from ..telemetry_models import TelemetryEvent
 
+RETENTION_DAYS = 90
+
 PAGES = {'/login','/scan','/my-attendance','/traffic','/dashboard','/dashboard/today','/dashboard/me','/dashboard/employees','/dashboard/agencies','/dashboard/attendance','/dashboard/reports','/dashboard/users','/dashboard/qr-code','/dashboard/notifications','/dashboard/instrumentation','/dashboard/work-planning','/dashboard/work-planning/schedules','/dashboard/traffic','/dashboard/traffic/schedules','/kiosk/qr-code'}
 PAGES.update('/mobile/' + name for name in ['Home','History','Profile','Login','SignUp','Scanner','Success','Onboarding','EditProfile','Workplace','Security','HelpSupport','NotificationSettings'])
 FEATURES = {'navigation','general','sign_in_google','sign_in_password','clock_in','qr_clock_in','clock_out','attendance','reports','export_csv','export_excel','export_pdf','email_report','employees','agencies','users','qr_management','notifications','work_planning','traffic','issue_report','late_reason','session_refresh','sign_out'}
@@ -110,7 +112,7 @@ def store_events(values):
             if values:
                 db.execute(insert(TelemetryEvent).values(values).on_conflict_do_nothing(index_elements=['id']))
             if should_prune:
-                db.execute(delete(TelemetryEvent).where(TelemetryEvent.created_at < now - timedelta(days=90)))
+                db.execute(delete(TelemetryEvent).where(TelemetryEvent.created_at < now - timedelta(days=RETENTION_DAYS)))
             db.commit()
             if should_prune: _pruned_at = now
         return True

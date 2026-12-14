@@ -138,8 +138,10 @@ could spoof the header by talking to the app directly.
 `POST /telemetry/insights` is restricted to IT/super administrators. Configure
 `OPENAI_API_KEY` and optionally `OPENAI_INSIGHTS_MODEL` (default `gpt-6.1-terra`)
 in the backend environment. Never put the key in `NEXT_PUBLIC_*` variables.
-The request accepts a period of 1–90 days and an optional question (1,500
-characters maximum). It rebuilds the aggregate report on the server and sends an
+The request accepts a rolling period of 1–90 days (`days`) or an inclusive UTC
+date range (`date_from` and `date_to` in YYYY-MM-DD format) within the retention
+window. The optional question is limited to 1,500 characters. It rebuilds the
+aggregate report on the server and sends an
 explicit allowlist of metrics to OpenAI's Responses API with `store: false`.
 Employee records, anonymous references and raw session trails are excluded.
 Questions are sent as entered, so the UI asks administrators to omit personal
