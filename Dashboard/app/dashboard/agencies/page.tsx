@@ -1,6 +1,7 @@
 "use client"
 
 import { Suspense, useEffect, useId, useMemo, useState } from "react"
+import dynamic from "next/dynamic"
 import { useSearchParams } from "next/navigation"
 import { Loader2, MapPin, MoreHorizontal, Plus, Trash2, TriangleAlert, Wifi } from "lucide-react"
 import { toast } from "sonner"
@@ -32,6 +33,12 @@ import { ADMIN_ROLES, type Agency } from "@/lib/types"
 const DEFAULT_RADIUS_M = 150
 const RADIUS_PRESETS = [100, 150, 200, 500]
 const LOW_ATTENDANCE = 0.85
+const MAX_MAP_LATITUDE = 85.05112878
+
+const AgencyCheckInMap = dynamic(() => import("@/components/agency-check-in-map"), {
+  ssr: false,
+  loading: () => <p role="status" className="text-center text-sm text-ink-secondary">Loading map…</p>,
+})
 
 function notifyAgenciesChanged() {
   window.dispatchEvent(new Event(AGENCIES_CHANGED_EVENT))
@@ -303,35 +310,6 @@ function AgencyCard({
   )
 }
 
-/** A schematic of the geofence, not a map: the ring grows with the chosen radius. */
-function AreaPreview({ radius, located }: { radius: number; located: boolean }) {
-  const ring = Math.round(60 + Math.min(1, Math.log(radius / 50) / Math.log(20)) * 90)
-  return (
-    <div
-      aria-hidden="true"
-      className="relative h-[180px] overflow-hidden rounded-[18px] border border-line bg-[#f0f2f7]"
-      style={{
-        backgroundImage:
-          "linear-gradient(rgba(255,255,255,0.9) 2px, transparent 2px), linear-gradient(90deg, rgba(255,255,255,0.9) 2px, transparent 2px)",
-        backgroundSize: "48px 48px",
-        backgroundPosition: "center",
-      }}
-    >
-      <span className="absolute top-3.5 left-3.5 rounded-full bg-card px-2.5 py-[5px] text-xs leading-4 font-semibold tracking-[0.2px] text-ink shadow-[0_2px_8px_-2px_rgba(33,75,146,0.12)]">
-        {located ? `${radius} m check-in area` : "No location set yet"}
-      </span>
-      {located && (
-        <span
-          className="absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-[1.5px] border-dashed border-brand-300 bg-brand/10 transition-[width,height] duration-300"
-          style={{ width: ring, height: ring }}
-        >
-          <span className="size-[18px] rounded-full border-[3px] border-white bg-brand shadow-[0_2px_6px_rgba(33,75,146,0.4)]" />
-        </span>
-      )}
-    </div>
-  )
-}
-
 function AgencyEditor({
   agency,
   focusNetwork,
@@ -370,9 +348,12 @@ function AgencyEditor({
 
   const lat = latitude.trim()
   const lng = longitude.trim()
+  const latitudeDegrees = Number(lat)
+  const longitudeDegrees = Number(lng)
   const bothOrNeither = (lat === "") === (lng === "")
-  const coordsValid = [lat, lng].every((v) => v === "" || !Number.isNaN(Number(v)))
+  const coordsValid = Math.abs(latitudeDegrees) <= 90 && Math.abs(longitudeDegrees) <= 180
   const located = lat !== "" && lng !== "" && coordsValid
+  const canShowMap = located && Math.abs(latitudeDegrees) <= MAX_MAP_LATITUDE
   const radiusOptions = RADIUS_PRESETS.includes(radius) ? RADIUS_PRESETS : [...RADIUS_PRESETS, radius].sort((a, b) => a - b)
 
   const dirty =
@@ -424,8 +405,8 @@ function AgencyEditor({
           allowed_public_ips: fromCsv(publicIps),
           allowed_subnets: fromCsv(subnets),
         },
-        latitude: lat ? Number(lat) : null,
-        longitude: lng ? Number(lng) : null,
+        latitude: lat ? latitudeDegrees : null,
+        longitude: lng ? longitudeDegrees : null,
         geofence_radius_m: located ? radius : null,
       })
       toast.success(`Saved ${updated.name}`)
@@ -488,8 +469,19 @@ function AgencyEditor({
         className={`${fieldInput} mt-2`}
       />
 
-      <div className="pt-3">
-        <AreaPreview radius={radius} located={located} />
+      <div className="relative isolate mt-3 grid h-[260px] place-items-center overflow-hidden rounded-[18px] border border-line bg-subtle px-4 sm:h-[280px]">
+        {canShowMap ? (
+          <AgencyCheckInMap latitude={latitudeDegrees} longitude={longitudeDegrees} radius={radius} />
+        ) : (
+          <p className="text-center text-sm text-ink-secondary">
+            {located ? "Street maps are unavailable at this latitude." : "Enter latitude and longitude to preview the check-in area."}
+          </p>
+        )}
+        {canShowMap && (
+          <span className="pointer-events-none absolute top-3 left-3 z-10 rounded-full bg-card px-2.5 py-1.5 text-xs font-semibold text-ink shadow-control">
+            {radius} m check-in area
+          </span>
+        )}
       </div>
 
       <p className={`${fieldLabel} pt-5`}>Check-in area</p>
@@ -538,7 +530,9 @@ function AgencyEditor({
           Use my current location
         </Button>
         {(!bothOrNeither || !coordsValid) && (
-          <p className="text-[13px] leading-[18px] text-danger-text">Enter both latitude and longitude as numbers.</p>
+          <p className="text-[13px] leading-[18px] text-danger-text">
+            Enter latitude from −90 to 90 and longitude from −180 to 180.
+          </p>
         )}
       </div>
 

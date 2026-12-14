@@ -15,7 +15,6 @@ import { useProfile } from "@/hooks/use-profile"
 import {
   activeRoster,
   agencyOptions,
-  countWord,
   dateKey,
   employeeDetail,
   isExpected,
@@ -103,8 +102,8 @@ export function OverviewView() {
           // Days with no clock-ins at all are holidays or gaps in the data, not 0% days.
           return past.rate != null && past.present > 0 ? [past.rate] : []
         })
-        const usual = history.length ? history.reduce((sum, r) => sum + r, 0) / history.length : null
-        return { id, name, ...day, usual }
+        const recentAverage = history.length ? history.reduce((sum, r) => sum + r, 0) / history.length : null
+        return { id, name, ...day, recentAverage }
       })
       .filter((row) => row.expected > 0)
       .sort((a, b) => b.expected - a.expected)
@@ -252,7 +251,12 @@ export function OverviewView() {
           <Sparkline values={onTimeTrend.map((p) => p.rate)} className="mt-auto pt-6" />
         </SectionCard>
 
-        <NeedsAttentionCard rows={agencyRows} isLoading={isLoading} />
+        <AgencyAttendanceCard
+          rows={agencyRows}
+          agencySelected={agencyFilter !== "all"}
+          isLoading={isLoading}
+          isError={employeesError || recordsError}
+        />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
@@ -408,51 +412,51 @@ function Sparkline({ values, className }: { values: number[]; className?: string
   )
 }
 
-function NeedsAttentionCard({
+function AgencyAttendanceCard({
   rows,
+  agencySelected,
   isLoading,
+  isError,
 }: {
-  rows: { id: string; name: string; rate: number | null; late: number; present: number; usual: number | null }[]
+  rows: (Pick<ReturnType<typeof attendanceRate>, "expected" | "present" | "late" | "rate"> & {
+    name: string
+    recentAverage: number | null
+  })[]
+  agencySelected: boolean
   isLoading: boolean
+  isError: boolean
 }) {
-  // The agency furthest behind today.
-  const worst = [...rows].filter((r) => r.rate != null).sort((a, b) => (a.rate ?? 0) - (b.rate ?? 0))[0]
-
-  let detail = ""
-  if (worst?.rate != null) {
-    const parts: string[] = []
-    if (worst.usual != null) {
-      const gap = Math.round((worst.rate - worst.usual) * 100)
-      parts.push(
-        gap === 0
-          ? "That is in line with its usual."
-          : `That is ${Math.abs(gap)} ${pluralize(Math.abs(gap), "point")} ${gap < 0 ? "below" : "above"} its usual.`
-      )
-    }
-    if (worst.late > 0) {
-      const count = countWord(worst.late)
-      parts.push(`${count[0].toUpperCase()}${count.slice(1)} ${worst.late === 1 ? "person is" : "people are"} late.`)
-    } else if (worst.present > 0) {
-      parts.push("Nobody there is late.")
-    }
-    detail = parts.join(" ")
-  }
+  const agency = rows.filter((row) => row.rate != null).sort((a, b) => (a.rate ?? 0) - (b.rate ?? 0))[0]
 
   return (
     <SectionCard className="surface-ink flex flex-col border-transparent p-6 text-white shadow-[0_18px_40px_-14px_rgba(33,75,146,0.3)]">
       <h2 className="flex items-center gap-2.5 text-lg leading-[26px] font-semibold">
-        <Bell className="size-[22px]" aria-hidden="true" />
-        Needs attention
+        <Bell className="size-[22px] shrink-0" aria-hidden="true" />
+        {agencySelected ? "Agency attendance" : "Lowest attendance"}
       </h2>
-      {worst?.rate != null ? (
+      {!isLoading && !isError && agency?.rate != null ? (
         <>
-          <p className="pt-8 text-[64px] leading-none font-light tracking-[-1.92px] tabular-nums">{percent(worst.rate)}</p>
-          <p className="pt-2 text-base leading-6 text-white/85">in today at {worst.name}</p>
-          <p className="pt-3 text-sm leading-5 text-white/[0.78]">{detail}</p>
+          <p className="pt-4 text-base leading-6 font-medium text-white/90">{agency.name}</p>
+          <p className="pt-2 text-[60px] leading-none font-light tracking-[-1.8px] tabular-nums">{percent(agency.rate)}</p>
+          <p className="pt-1.5 text-sm leading-5 text-white/85">
+            {agency.present} of {agency.expected} staff clocked in today
+          </p>
+          <dl className="mt-auto space-y-2 pt-5 text-sm leading-5">
+            {agency.recentAverage != null && (
+              <div className="flex items-baseline justify-between gap-3 border-t border-white/20 pt-3">
+                <dt className="text-white/85">Recent weekday average</dt>
+                <dd className="font-semibold tabular-nums">{percent(agency.recentAverage)}</dd>
+              </div>
+            )}
+            <div className={cn("flex items-baseline justify-between gap-3", agency.recentAverage == null && "border-t border-white/20 pt-3")}>
+              <dt className="text-white/85">Late arrivals today</dt>
+              <dd className="font-semibold tabular-nums">{agency.late}</dd>
+            </div>
+          </dl>
         </>
       ) : (
-        <p className="pt-8 text-sm leading-5 text-white/[0.78]">
-          {isLoading ? "" : "Nothing to flag. Assign people to agencies to see how each one is doing."}
+        <p role="status" className="pt-6 text-sm leading-5 text-white/85">
+          {isError ? "Agency attendance is temporarily unavailable." : isLoading ? "Loading agency attendance…" : "No agency attendance to show today."}
         </p>
       )}
     </SectionCard>
