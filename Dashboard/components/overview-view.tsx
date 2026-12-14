@@ -1,9 +1,9 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import Link from "next/link"
 import { format, isSameDay, startOfMonth, subDays } from "date-fns"
-import { Bell, Clock, Megaphone, Timer, UsersRound } from "lucide-react"
+import { Bell, Clock, ListChecks, Timer, UsersRound } from "lucide-react"
 
 import { PageHeader } from "@/components/ui/page-header"
 import { SearchInput } from "@/components/ui/search-input"
@@ -12,7 +12,6 @@ import { AgencyPill } from "@/components/agency-pill"
 import { InitialsAvatar, SectionCard, SectionHeader, TonePill } from "@/components/ui/section-card"
 import { useAttendanceRange, useEmployees } from "@/hooks/use-attendance"
 import { useProfile } from "@/hooks/use-profile"
-import { api } from "@/lib/api"
 import {
   activeRoster,
   agencyOptions,
@@ -24,7 +23,7 @@ import {
   workdaysBetween,
 } from "@/lib/attendance-insights"
 import { cn, pluralize } from "@/lib/utils"
-import type { AdminNotification, AttendanceRecord, Employee } from "@/lib/types"
+import type { AttendanceRecord, Employee } from "@/lib/types"
 
 const POLL_MS = 60_000
 /** An agency below this share of staff in gets the warning colour. */
@@ -41,6 +40,7 @@ function greeting(now: Date): string {
 function attendanceRate(roster: Employee[], byEmployee: Map<string, Map<string, AttendanceRecord>>, day: string) {
   let expected = 0
   let present = 0
+  let clockedOut = 0
   let late = 0
   for (const employee of roster) {
     const record = byEmployee.get(employee.id)?.get(day)
@@ -48,10 +48,11 @@ function attendanceRate(roster: Employee[], byEmployee: Map<string, Map<string, 
     expected += 1
     if (record) {
       present += 1
+      if (record.clock_out_time) clockedOut += 1
       if (record.status === "late") late += 1
     }
   }
-  return { expected, present, late, rate: expected > 0 ? present / expected : null }
+  return { expected, present, clockedOut, late, rate: expected > 0 ? present / expected : null }
 }
 
 export function OverviewView() {
@@ -65,25 +66,9 @@ export function OverviewView() {
   const monthStart = startOfMonth(now)
   const windowStart = monthStart < subDays(now, 14) ? monthStart : subDays(now, 14)
 
-  const { employees, isLoading: employeesLoading } = useEmployees()
-  const { records, isLoading: recordsLoading } = useAttendanceRange(dateKey(windowStart), todayKey, POLL_MS)
+  const { employees, isLoading: employeesLoading, isError: employeesError } = useEmployees()
+  const { records, isLoading: recordsLoading, isError: recordsError } = useAttendanceRange(dateKey(windowStart), todayKey, POLL_MS)
   const isLoading = employeesLoading || recordsLoading
-
-  const announcementsEnabled = profile?.announcements_enabled === true
-  const [history, setHistory] = useState<AdminNotification[] | null>(null)
-  const [historyError, setHistoryError] = useState(false)
-  useEffect(() => {
-    let cancelled = false
-    api
-      .announcementHistory()
-      .then((data) => {
-        if (!cancelled) setHistory(data)
-      })
-      .catch(() => { if (!cancelled) setHistoryError(true) })
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   const agencies = useMemo(() => agencyOptions(employees), [employees])
   const roster = useMemo(() => {
@@ -271,33 +256,12 @@ export function OverviewView() {
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
-        <SectionCard className="p-6">
-          <SectionHeader icon={Megaphone} title="Announcements">
-            {!announcementsEnabled && <TonePill tone="neutral">Coming soon</TonePill>}
-            <Link href="/dashboard/notifications" className={buttonVariants({ variant: announcementsEnabled ? "default" : "outline" })}>
-              {announcementsEnabled ? "New announcement" : "View preview"}
-            </Link>
-          </SectionHeader>
-          <ul className="pt-6">
-            {history?.slice(0, 4).map((item) => (
-              <li key={item.id} className="flex items-center justify-between gap-4 border-t border-line py-5">
-                <div className="min-w-0">
-                  <p className="truncate text-base leading-6 font-medium text-ink">{item.title}</p>
-                  <p className="truncate pt-0.5 text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
-                    All agencies · {announcementWhen(item, now)}
-                  </p>
-                </div>
-                <AnnouncementStatus item={item} paused={!announcementsEnabled} />
-              </li>
-            ))}
-            {!history?.length && (
-              <li className="border-t border-line py-10 text-center text-sm text-ink-tertiary">
-                {!announcementsEnabled ? "Staff announcements will be available with the Clockit mobile app."
-                  : historyError ? "History is temporarily unavailable." : history ? "No announcements yet." : "Loading…"}
-              </li>
-            )}
-          </ul>
-        </SectionCard>
+        <ClockInStatusCard
+          today={today}
+          agencyLabel={agencyLabel}
+          isLoading={isLoading}
+          isError={employeesError || recordsError}
+        />
 
         <SectionCard className="p-6">
           <SectionHeader icon={Timer} title="Most late this month">
@@ -335,23 +299,61 @@ export function OverviewView() {
   )
 }
 
-export function announcementWhen(item: AdminNotification, now: Date): string {
-  const iso = item.sent_at ?? item.scheduled_for ?? item.created_at
-  const date = new Date(iso)
-  if (item.status === "scheduled") return `scheduled for ${format(date, "d MMM, HH:mm")}`
-  if (isSameDay(date, now)) return "today"
-  if (isSameDay(date, subDays(now, 1))) return "yesterday"
-  return format(date, "d MMM")
-}
+function ClockInStatusCard({
+  today,
+  agencyLabel,
+  isLoading,
+  isError,
+}: {
+  today: Pick<ReturnType<typeof attendanceRate>, "expected" | "present" | "clockedOut">
+  agencyLabel: string
+  isLoading: boolean
+  isError: boolean
+}) {
+  const statuses = [
+    { label: "Clocked in now", count: today.present - today.clockedOut, color: "bg-brand" },
+    { label: "Clocked out", count: today.clockedOut, color: "bg-brand-300" },
+    { label: "Yet to clock in", count: today.expected - today.present, color: "bg-warning-solid" },
+  ]
 
-export function AnnouncementStatus({ item, paused }: { item: AdminNotification; paused: boolean }) {
-  if (item.status === "scheduled" && paused) return <TonePill tone="neutral">On hold</TonePill>
-  if (item.status === "scheduled") return <TonePill tone="info">Scheduled</TonePill>
-  if (item.status === "canceled") return <TonePill tone="neutral">Canceled</TonePill>
   return (
-    <span className="shrink-0 text-xs leading-4 font-semibold tracking-[0.2px] text-ink-secondary tabular-nums">
-      {item.recipient_count ?? 0} {pluralize(item.recipient_count ?? 0, "device")}
-    </span>
+    <SectionCard className="flex flex-col p-6">
+      <SectionHeader icon={ListChecks} title="Clock-in status">
+        <Link href="/dashboard/attendance" className={buttonVariants({ variant: "outline" })}>
+          View attendance
+        </Link>
+      </SectionHeader>
+      <p className="pt-4 text-sm text-ink-secondary">Today · {agencyLabel}</p>
+      {isLoading || isError ? (
+        <p role="status" className="mt-6 flex flex-1 items-center justify-center border-t border-line py-10 text-center text-sm text-ink-tertiary">
+          {isError ? "Clock-in status is temporarily unavailable." : "Loading clock-in status…"}
+        </p>
+      ) : (
+        <>
+          <dl className="mt-6 grid flex-1 auto-rows-fr gap-3">
+            {statuses.map(({ label, count, color }) => (
+              <div key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-2xl border border-line px-4 py-3.5 sm:px-5">
+                <dt className="text-sm leading-5 font-medium text-ink-secondary">
+                  {label}
+                  <span aria-hidden="true" className="mt-2 block h-2 overflow-hidden rounded-full bg-subtle">
+                    <span
+                      className={cn("block h-full rounded-full", color)}
+                      style={{ width: today.expected > 0 ? `${(count / today.expected) * 100}%` : "0%" }}
+                    />
+                  </span>
+                </dt>
+                <dd className="min-w-[2ch] text-right text-4xl leading-none font-light text-ink tabular-nums sm:text-[42px]">
+                  {count}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {today.expected === 0 && (
+            <p className="pt-4 text-sm text-ink-tertiary">No staff are expected to clock in today.</p>
+          )}
+        </>
+      )}
+    </SectionCard>
   )
 }
 

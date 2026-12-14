@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useId, useState, type ReactNode } from "react"
+import { format, isSameDay, subDays } from "date-fns"
 import { ClockitLogo } from "@/components/clockit-logo"
 import { Clock, Loader2, Megaphone, Smartphone, TriangleAlert, User } from "lucide-react"
 import { toast } from "sonner"
@@ -16,8 +17,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { FilterChip, SectionCard, SectionHeader } from "@/components/ui/section-card"
-import { AnnouncementStatus, announcementWhen } from "@/components/overview-view"
+import { FilterChip, SectionCard, SectionHeader, TonePill } from "@/components/ui/section-card"
 import { RequireRole } from "@/components/require-role"
 import { useEmployees } from "@/hooks/use-attendance"
 import { api, ApiError } from "@/lib/api"
@@ -38,6 +38,26 @@ export default function NotificationsPage() {
 function localDatetimeNowFloor(): string {
   const now = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
   return now.toISOString().slice(0, 16)
+}
+
+function announcementWhen(item: AdminNotification, now: Date): string {
+  const iso = item.sent_at ?? item.scheduled_for ?? item.created_at
+  const date = new Date(iso)
+  if (item.status === "scheduled") return `scheduled for ${format(date, "d MMM, HH:mm")}`
+  if (isSameDay(date, now)) return "today"
+  if (isSameDay(date, subDays(now, 1))) return "yesterday"
+  return format(date, "d MMM")
+}
+
+function AnnouncementStatus({ item, paused }: { item: AdminNotification; paused: boolean }) {
+  if (item.status === "scheduled" && paused) return <TonePill tone="neutral">On hold</TonePill>
+  if (item.status === "scheduled") return <TonePill tone="info">Scheduled</TonePill>
+  if (item.status === "canceled") return <TonePill tone="neutral">Canceled</TonePill>
+  return (
+    <span className="shrink-0 text-xs leading-4 font-semibold tracking-[0.2px] text-ink-secondary tabular-nums">
+      {item.recipient_count ?? 0} {pluralize(item.recipient_count ?? 0, "device")}
+    </span>
+  )
 }
 
 const fieldLabel = "text-[13px] leading-[18px] font-semibold tracking-[0.1px] text-ink"
