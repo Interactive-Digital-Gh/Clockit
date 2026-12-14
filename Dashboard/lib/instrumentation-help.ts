@@ -16,7 +16,7 @@ export const INSIGHT_COLUMNS = {
     { label: "Completed", help: "Attempts with a recorded successful finish. A task that took over 30 seconds can still appear here once it succeeds." },
     { label: "Failed", help: "Attempts with a recorded error and no later successful finish for that same attempt. Cancelled and unfinished tasks are shown separately." },
     { label: "Cancelled", help: "Attempts explicitly cancelled by the app. For example, someone selected another page before the previous navigation finished. These are not counted as unfinished tasks." },
-    { label: "No outcome after 2 min", help: "An action started more than 2 minutes ago, but no success, failure, or cancellation was received. The person may have left or lost connectivity, or the action may be stuck. Investigate rather than treating this as a confirmed bug." },
+    { label: "No outcome after 2 min", help: "An action had at least 2 minutes left in the period and no success, failure, or cancellation was recorded within it. The person may have left or lost connectivity, or the action may be stuck." },
     { label: "Took over 30 sec", help: "Attempts that were still running after 30 seconds. Some may later succeed, so this column can overlap Completed, Failed, or unfinished attempts. Do not add it to the other columns." },
   ],
   pages: [
@@ -63,7 +63,7 @@ export const METRIC_HELP: Record<string, string> = {
   "Distinct signed-in users": "Different authenticated work accounts with observed API activity in the selected period. Repeat visits, browsers, and web/mobile use of the same work email count once. Staff means the employee role; administrators includes IT, HR, super administrators and front desk. Role changes can make those subtotals overlap. This measures accounts, not verified individual humans. Anonymous visitors and kiosk views are excluded. Older anonymous visits cannot be identified; a dash means no identified activity has been received.",
   "Observed sessions": "Anonymous visits with recorded website or mobile activity in the selected period. A session usually continues through page changes and reloads and resets after 30 minutes of inactivity. One person can have many sessions, so this is not a count of employees.",
   "Sessions with errors": "Visits with at least one recorded error divided by all observed visits, multiplied by 100. For example, 10% means 1 in 10 observed visits encountered an error. Repeated errors in the same visit do not increase this percentage.",
-  "Possibly incomplete actions": "Actions that started more than 2 minutes ago without a recorded success, failure or cancellation. Someone may have left the page or lost connection, so this suggests where to investigate; it does not prove the system got stuck.",
+  "Possibly incomplete actions": "Actions that had at least 2 minutes left in the period and no recorded success, failure or cancellation within it. Someone may have left the page or lost connection.",
   "Server errors": "All observed API requests in this period that returned a 5xx server error. One visit can create multiple failed requests. This is different from browser errors and does not count unique people.",
 }
 

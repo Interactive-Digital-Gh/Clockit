@@ -5,10 +5,11 @@ import { LoaderCircle, Sparkles } from "lucide-react"
 import { api } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import type { InstrumentationPeriod } from "@/lib/instrumentation-types"
 
-type Explanation = { answer: string; generated_at: string; days: number }
+type Explanation = { answer: string; generated_at: string }
 
-export function AiInsights({ days, disabled }: { days: number; disabled: boolean }) {
+export function AiInsights({ period, periodLabel, disabled }: { period: InstrumentationPeriod | null; periodLabel: string; disabled: boolean }) {
   const [question, setQuestion] = useState("")
   const [result, setResult] = useState<Explanation | null>(null)
   const [asked, setAsked] = useState("")
@@ -19,7 +20,7 @@ export function AiInsights({ days, disabled }: { days: number; disabled: boolean
 
   async function explain(event: React.FormEvent) {
     event.preventDefault()
-    if (busy || disabled) return
+    if (busy || disabled || !period) return
     const controller = new AbortController()
     request.current = controller
     setBusy(true)
@@ -27,7 +28,7 @@ export function AiInsights({ days, disabled }: { days: number; disabled: boolean
     setResult(null)
     setAsked(question.trim() || "Explain this report and prioritise what we should investigate.")
     try {
-      const next = await api.instrumentationInsights(days, question.trim(), controller.signal)
+      const next = await api.instrumentationInsights(period, question.trim(), controller.signal)
       if (!controller.signal.aborted) setResult(next)
     } catch (err) {
       if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "AI insights couldn’t load. Please try again.")
@@ -39,7 +40,7 @@ export function AiInsights({ days, disabled }: { days: number; disabled: boolean
   return <Card className="border-brand/20 bg-brand-subtle/30">
     <CardHeader>
       <CardTitle><h2 className="flex items-center gap-2"><Sparkles aria-hidden="true" className="size-5 text-brand" />AI insights</h2></CardTitle>
-      <p className="text-sm font-normal leading-relaxed text-muted-foreground">Get a plain-language explanation of the last {days} days, possible problems, and what to check next.</p>
+      <p className="text-sm font-normal leading-relaxed text-muted-foreground">Get a plain-language explanation of the selected period, possible problems, and what to check next.</p>
     </CardHeader>
     <CardContent className="space-y-4">
       <form onSubmit={explain} className="space-y-3">
@@ -55,7 +56,7 @@ export function AiInsights({ days, disabled }: { days: number; disabled: boolean
       </form>
       {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       {result && <section aria-label="AI explanation" aria-live="polite" className="space-y-3 rounded-xl border bg-background p-4">
-        <p className="text-xs text-muted-foreground">Last {result.days} days · Report read at {new Date(result.generated_at).toLocaleString()}</p>
+        <p className="text-xs text-muted-foreground">{periodLabel} · Report read at {new Date(result.generated_at).toLocaleString()}</p>
         <p className="text-sm font-medium">{asked}</p>
         <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{result.answer}</p>
         <p className="text-xs text-muted-foreground">AI can make mistakes. Verify suggestions against the report. This explanation does not change the system.</p>

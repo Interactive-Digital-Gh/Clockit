@@ -4,7 +4,7 @@ import { authenticatedRequest, checkResponse, signIn, signOut } from "@/lib/brow
 export { ApiError } from "@/lib/browser-session"
 import { emitTelemetry, startTelemetryAction, trackFeature } from "@/lib/client-diagnostics"
 import { apiFeature } from "@/lib/telemetry-contract"
-import type { InstrumentationReport, InstrumentationSessionEvent } from "@/lib/instrumentation-types"
+import type { InstrumentationPeriod, InstrumentationReport, InstrumentationSessionEvent } from "@/lib/instrumentation-types"
 import type { PersonalSchedule, ScheduleWeek, StaffLocation, WorkPattern } from "@/lib/types"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010"
@@ -63,11 +63,14 @@ export interface AttendanceQuery {
 
 // --- API -----------------------------------------------------------------
 export const api = {
-  instrumentationInsights: (days: number, question: string, signal?: AbortSignal) =>
+  instrumentationInsights: (period: InstrumentationPeriod, question: string, signal?: AbortSignal) =>
     apiFetch<{ answer: string; generated_at: string; days: number }>("/telemetry/insights", {
-      method: "POST", body: JSON.stringify({ days, question }), signal, cache: "no-store",
+      method: "POST", body: JSON.stringify({ ...period, question }), signal, cache: "no-store",
     }),
-  instrumentationReport: (days = 7) => apiFetch<InstrumentationReport>(`/telemetry/report?days=${days}`, { cache: "no-store" }),
+  instrumentationReport: (period: InstrumentationPeriod, signal?: AbortSignal) => {
+    const query = new URLSearchParams("days" in period ? { days: String(period.days) } : period)
+    return apiFetch<InstrumentationReport>(`/telemetry/report?${query}`, { signal, cache: "no-store" })
+  },
   instrumentationSession: (reference: string) => apiFetch<InstrumentationSessionEvent[]>(`/telemetry/sessions/${reference}`, { cache: "no-store" }),
   // Auth
   /** Exchange a Google ID token (from Google Identity Services) for our JWT. */

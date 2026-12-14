@@ -1,6 +1,11 @@
+export type InstrumentationDateRange = { date_from: string; date_to: string }
+export type InstrumentationPeriod = { days: number } | InstrumentationDateRange
+
 export interface InstrumentationReport {
   capture_enabled: boolean
   generated_at: string; days: number; retention_days: number
+  period_start?: string
+  period_end?: string
   overview: { distinct_users?: number; staff_users?: number; admin_users?: number; first_user_event?: string | null; api_requests: number; server_errors: number; sessions: number; page_views: number; error_events: number; affected_sessions: number; first_event: string | null }
   pages: { page: string; views: number; sessions: number; errors: number; affected_sessions: number; average_active_ms: number | null }[]
   features: { feature: string; sessions: number; uses: number; attempts: number; completed: number; failed: number; p95_ms: number | null }[]

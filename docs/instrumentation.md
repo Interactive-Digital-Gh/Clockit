@@ -4,12 +4,18 @@ IT and super administrators can open **Management → System insights** at
 `/dashboard/instrumentation`. The backend enforces the same roles on the report
 and anonymous session-trail endpoints; HR and employee roles cannot read them.
 
-The report covers 7, 30 or 90 days: anonymous sessions and affected-session rate,
+Choose Today, Yesterday, a custom date range, or a rolling 7, 30, or 90 days.
+Calendar dates use UTC and include both the start and end dates. The oldest
+date may contain partial data because retention is measured from the current
+time. AI explanations use the same period as the report.
+
+The report covers anonymous sessions and affected-session rate,
 distinct authenticated work accounts (including staff/admin breakdown and daily counts), page views and active time, feature use, action outcomes, possible stalled flows,
 client error groups by browser/device/build, and API response latency and 4xx/5xx
 outcomes. It does not infer that a person is stuck simply because they left.
-An incomplete flow is a started action with no observed terminal outcome after
-two minutes. A slow flow exceeded 30 seconds, even if it subsequently completed.
+An incomplete flow is a started action with at least two minutes left in the
+period and no observed terminal outcome within that period. A slow flow exceeded
+30 seconds, even if it subsequently completed.
 Superseded navigation is recorded as cancelled. Session trails are capped at
 200 events. Browser and mobile sessions are approximate visits, not unique people.
 
