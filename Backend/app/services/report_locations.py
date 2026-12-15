@@ -4,6 +4,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from ..models import StaffWorkDay
+from .public_holidays import GHANA_PUBLIC_HOLIDAYS
 from .work_schedule import scheduled_mode
 from .attendance import today
 from .traffic import staff_on_day
@@ -16,7 +17,7 @@ LOCATION_LABELS = {
     "off": "Off duty",
 }
 PLAN_LABELS = {**LOCATION_LABELS, "remote": "Remote", None: "Not set"}
-NOTE = 'Dated assignments take priority over the current recurring schedule. Remote / unverified means no office verification. Reconciliations appear in Schedule check.'
+NOTE = 'Dated assignments take priority over public holidays and recurring schedules. Remote / unverified means no office verification. Reconciliations appear in Schedule check.'
 
 
 def work_days_in_range(db, employee_ids, start, end):
@@ -36,6 +37,8 @@ def planned_location(employee, day, work_day):
         if work_day.assignment_detail:
             label = f"{label} ({work_day.assignment_detail})"
         return mode, label
+    if holiday := GHANA_PUBLIC_HOLIDAYS.get(day):
+        return "off", f"Public holiday: {holiday}"
     mode = scheduled_mode(employee.work_schedule, day)
     return mode, PLAN_LABELS[mode]
 

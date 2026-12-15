@@ -32,6 +32,7 @@ from .attendance import today as today_utc
 from . import traffic
 from .mailer import send_email
 from .report_locations import build_location_rows, work_days_in_range, NOTE
+from .public_holidays import GHANA_PUBLIC_HOLIDAYS
 
 settings = get_settings()
 
@@ -104,13 +105,13 @@ class Report:
 
 
 def working_days_between(start: date, end: date) -> int:
-    """Mon-Fri days in the range that have already happened (mirrors the
-    dashboard's workingDaysElapsed in app/dashboard/reports/page.tsx)."""
+    """Elapsed Monday-to-Friday days other than observed public holidays."""
     last = min(end, today_utc())
     if start > last:
         return 0
     days = (last - start).days + 1
-    return sum(1 for i in range(days) if (start + timedelta(days=i)).weekday() < 5)
+    return sum(1 for offset in range(days)
+               if (day := start + timedelta(days=offset)).weekday() < 5 and day not in GHANA_PUBLIC_HOLIDAYS)
 
 
 def _band_of(record: AttendanceRecord) -> int:
@@ -402,7 +403,7 @@ def render_pdf(report: Report) -> bytes:
     # --- 3. Interpretation ---------------------------------------------------
     _heading(pdf, "3. INTERPRETATION OF TABLE 1")
     total_emp = len(report.employees) or 1
-    _body(pdf, f"This period contains {report.working_days} elapsed Monday-to-Friday days. Individual schedules and recorded locations are listed in section 5.")
+    _body(pdf, f"This period contains {report.working_days} working days after excluding public holidays. Individual schedules and recorded locations are listed in section 5.")
     early_all = report.perfectly_early
     if early_all:
         pdf.ln(1)

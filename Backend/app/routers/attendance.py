@@ -40,6 +40,7 @@ from ..schemas import (
 )
 from ..services import attendance as svc
 from ..services.network import classify_location, get_client_ip
+from ..services.public_holidays import GHANA_PUBLIC_HOLIDAYS
 
 router = APIRouter(prefix="/attendance", tags=["attendance"])
 settings = get_settings()
@@ -231,10 +232,12 @@ def profile_employee(db: Session, prof: Profile):
 @router.get("/my/schedule", response_model=PersonalSchedule)
 def my_schedule(db: Session = Depends(get_db), prof: Profile = Depends(get_current_admin)):
     emp = profile_employee(db, prof)
-    if emp is None:
-        return PersonalSchedule(work_schedule=None, assignments={}, agency=None)
-    return PersonalSchedule(work_schedule=emp.work_schedule, assignments=emp.assignments,
-                            agency=emp.agency.name if emp.agency else None)
+    return PersonalSchedule(
+        work_schedule=emp.work_schedule if emp else None,
+        assignments=emp.assignments if emp else {},
+        agency=emp.agency.name if emp and emp.agency else None,
+        public_holidays=dict(GHANA_PUBLIC_HOLIDAYS),
+    )
 
 
 @router.get("/my", response_model=list[AttendanceOut])

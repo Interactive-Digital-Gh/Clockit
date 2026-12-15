@@ -12,6 +12,7 @@ from ..database import get_db
 from ..deps import get_current_admin
 from ..models import ADMIN_ROLES, Employee, Profile, StaffWorkDay
 from ..schemas import PatternChange, ScheduleDay, ScheduleWeek, WeekChanges
+from ..services.public_holidays import GHANA_PUBLIC_HOLIDAYS
 from ..services.report_locations import work_days_in_range
 from ..services.traffic import staff_on_day
 from ..services.work_schedule import pattern_on, scheduled_mode, with_pattern
@@ -70,6 +71,7 @@ def read_week(employee_id: UUID, week: date, response: Response, access: Traffic
             continue
         entry = assignments.get((employee_id, day))
         days.append(ScheduleDay(day=day, regular=scheduled_mode(employee.work_schedule, day),
+                                public_holiday=GHANA_PUBLIC_HOLIDAYS.get(day),
                                 assignment=entry.planned_location if entry else None,
                                 detail=entry.assignment_detail if entry else None,
                                 revision=entry.revision if entry else 0))

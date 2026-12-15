@@ -117,8 +117,12 @@ class Employee(Base):
         return {row.day: modes.get(row.planned_location, row.planned_location) for row in self.planned_days}
 
     def work_mode_on(self, day: date) -> str | None:
+        from .services.public_holidays import GHANA_PUBLIC_HOLIDAYS
         from .services.work_schedule import scheduled_mode
-        return self.assignments.get(day) or scheduled_mode(self.work_schedule, day)
+        assignment = self.assignments.get(day)
+        if assignment is not None:
+            return assignment
+        return "off" if day in GHANA_PUBLIC_HOLIDAYS else scheduled_mode(self.work_schedule, day)
 
     @property
     def expected_work_mode(self) -> str | None:

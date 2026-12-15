@@ -133,6 +133,15 @@ could spoof the header by talking to the app directly.
   **set `DEV_MODE=false`** (dev-login is an auth bypass).
 - **You now own DB backups** (`pg_dump` cron) and patching — Supabase did this before.
 
+### Ghana public holidays
+
+The shared calendar in `app/services/public_holidays.py` applies across agencies.
+Add the official observed date from the [Ministry of the Interior's calendar](https://mint.gov.gh/public/index.php/public-holidays)
+or its holiday declarations. Leave movable feasts and potential substitute days
+pending until their observance is confirmed. An explicit dated assignment takes
+priority over the holiday. Holidays affect work expectations, while recorded punches
+keep their observed location and hours.
+
 ### AI system insights
 
 `POST /telemetry/insights` is restricted to IT/super administrators. Configure

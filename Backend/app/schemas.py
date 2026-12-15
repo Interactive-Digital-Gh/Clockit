@@ -151,6 +151,7 @@ class PersonalSchedule(BaseModel):
     work_schedule: WorkSchedule | None
     assignments: dict[date, WorkMode]
     agency: str | None
+    public_holidays: dict[date, str] = Field(default_factory=dict)
 
 
 class EmployeeBase(BaseModel):
@@ -285,6 +286,7 @@ class TrafficCoverage(BaseModel):
 class MyProfileOut(ProfileOut):
     traffic_coverage: TrafficCoverage | None = None
     announcements_enabled: bool = False
+    public_holidays: dict[date, str] = Field(default_factory=dict)
 
 
 class TrafficDelegationCreate(TrafficCoverage):
@@ -410,6 +412,7 @@ StaffLocation = Literal["office", "home", "off_site", "client_program", "off"]
 class ScheduleDay(BaseModel):
     day: date
     regular: WorkMode | None
+    public_holiday: str | None = None
     assignment: StaffLocation | None
     detail: str | None
     revision: int

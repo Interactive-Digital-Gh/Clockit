@@ -13,6 +13,7 @@ from ..deps import get_current_admin, require_roles
 from ..models import ROLE_EMPLOYEE, ROLE_HR, USER_MANAGER_ROLES, Profile, TrafficDelegation
 from ..schemas import MyProfileOut, ProfileOut, ProfileRoleUpdate, SetPasswordRequest
 from ..security import hash_password
+from ..services.public_holidays import GHANA_PUBLIC_HOLIDAYS
 from ..services.traffic import TRAFFIC_EMAIL, active_coverage
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
@@ -68,4 +69,5 @@ def my_profile(admin: Profile = Depends(get_current_admin), db: Session = Depend
     return MyProfileOut.model_validate(admin).model_copy(update={
         "traffic_coverage": active_coverage(db, admin),
         "announcements_enabled": get_settings().announcements_enabled,
+        "public_holidays": dict(GHANA_PUBLIC_HOLIDAYS),
     })
