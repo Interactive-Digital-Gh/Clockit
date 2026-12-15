@@ -4,7 +4,7 @@ import { addDays, differenceInCalendarDays, format, isSameMonth, parseISO, subDa
 import { api } from "./api"
 import { SHIFT_START_LABEL, activeRoster, bandCounts, bandOf, dateKey, isExpected, previousWorkday, rangeLabel, workdaysBetween } from "./attendance-insights"
 import { renderReportPdf, type ReportPdfAssets, type ReportPdfModel, type ReportPdfRow } from "./report-pdf"
-import type { AttendanceRecord, Employee } from "./types"
+import type { AttendanceRecord, Employee, PublicHolidays } from "./types"
 import { formatTime, ATTENDANCE_STATUS, type AttendanceStatusKey } from "./utils"
 
 import { prepareReportRows, SCHEDULE_NOTE, type ReportRecord } from "./report-locations"
@@ -16,6 +16,7 @@ export interface ExportOptions {
   format: ExportFileFormat
   filename?: string
   dateRange?: { start: Date; end: Date }
+  holidays?: PublicHolidays
 }
 
 function statusLabel(status: string): string {
@@ -102,7 +103,7 @@ function summarizeByEmployee(records: ReportRecord[]): EmployeeSummary[] {
 // ---------------------------------------------------------------------------
 
 export function exportToExcel(records: ReportRecord[], options: Partial<ExportOptions> = {}): void {
-  records = records.every((r) => r.planned) ? records : prepareReportRows(records, options.employees, options.dateRange)
+  records = records.every((r) => r.planned) ? records : prepareReportRows(records, options.employees, options.dateRange, options.holidays)
   const filename = options.filename ?? defaultFilename("xlsx")
   const workbook = XLSX.utils.book_new()
 
@@ -188,7 +189,7 @@ async function buildReportModel(records: AttendanceRecord[], options: Partial<Ex
     const bands: ReportPdfRow["bands"] = [0, 0, 0, 0]
     for (const record of days?.values() ?? []) bands[bandOf(record)] += 1
     // Today only becomes an absence once the day is over.
-    const expected = options.employees ? workdays.filter((d) => dateKey(d) < todayKey && isExpected(employee, dateKey(d))) : []
+    const expected = options.employees ? workdays.filter((d) => dateKey(d) < todayKey && isExpected(employee, dateKey(d), options.holidays)) : []
     const missed = expected.filter((d) => !days?.has(dateKey(d)))
     return {
       name: employee.name,
@@ -202,7 +203,7 @@ async function buildReportModel(records: AttendanceRecord[], options: Partial<Ex
 
   const weekly = span >= 5 && span <= 7 && workdays.length === 5
   const noun = span === 1 ? "day" : weekly ? "week" : "period"
-  const previousStart = span === 1 ? previousWorkday(start) : subDays(start, weekly ? 7 : span)
+  const previousStart = span === 1 ? previousWorkday(start, options.holidays) : subDays(start, weekly ? 7 : span)
   const previousEnd = span === 1 ? previousStart : addDays(previousStart, span - 1)
   const periodLabel = (from: Date, to: Date, short = false) =>
     dateKey(from) === dateKey(to) ? format(from, short ? "d MMM" : "d MMMM") : rangeLabel(from, to, short)
@@ -278,7 +279,7 @@ export async function exportToPDF(records: AttendanceRecord[], options: Partial<
 // ---------------------------------------------------------------------------
 
 export async function exportAttendanceReport(source: AttendanceRecord[], options: ExportOptions): Promise<void> {
-  const records = prepareReportRows(source, options.employees, options.dateRange)
+  const records = prepareReportRows(source, options.employees, options.dateRange, options.holidays)
   if (!records || records.length === 0) {
     throw new Error("No records to export")
   }

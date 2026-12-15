@@ -58,13 +58,16 @@ import {
   bandCounts,
   bandOf,
   dateKey,
+  isExpected,
   rangeLabel,
+  recordsByEmployee,
   recordsInAgency,
   type BandCounts,
 } from "@/lib/attendance-insights"
 import { cn } from "@/lib/utils"
 import { useProfile } from "@/hooks/use-profile"
-import { VIEW_ALL_ROLES, type Employee } from "@/lib/types"
+import { EMPTY_PUBLIC_HOLIDAYS } from "@/lib/report-locations"
+import { VIEW_ALL_ROLES, type Employee, type PublicHolidays } from "@/lib/types"
 
 type Timeframe = "week" | "month"
 type View = "present" | "late" | "absent"
@@ -78,10 +81,11 @@ function periodRange(timeframe: Timeframe, anchor: Date): { start: Date; end: Da
 
 /** Working days (Mon–Fri) in the range that have already happened — the only
  *  days an employee can meaningfully be "absent" on. */
-function workingDaysElapsed(start: Date, end: Date): number {
+function workingDaysElapsed(start: Date, end: Date, holidays: PublicHolidays): number {
   const today = new Date()
   if (start > today) return 0
-  return eachDayOfInterval({ start, end: end < today ? end : today }).filter((d) => !isWeekend(d)).length
+  return eachDayOfInterval({ start, end: end < today ? end : today })
+    .filter((day) => !isWeekend(day) && !holidays[dateKey(day)]).length
 }
 
 /** Weeks read Monday to Friday ("16 to 20 November"); months by name. */
@@ -95,14 +99,15 @@ export default function ReportsPage() {
     <RequireRole allowed={VIEW_ALL_ROLES} allow={(profile) => !!profile.traffic_coverage}>
       {(profile) => {
         if (!VIEW_ALL_ROLES.includes(profile.role)) return <TrafficReports coverage={profile.traffic_coverage} />
-        if (profile.role !== "hr" && !profile.traffic_coverage) return <ReportsPageContent />
+        const holidays = profile.public_holidays ?? EMPTY_PUBLIC_HOLIDAYS
+        if (profile.role !== "hr" && !profile.traffic_coverage) return <ReportsPageContent holidays={holidays} />
         return (
           <Tabs defaultValue="attendance" className="gap-4">
             <TabsList aria-label="Report type">
               <TabsTrigger value="attendance">Attendance</TabsTrigger>
               <TabsTrigger value="planning">Work planning</TabsTrigger>
             </TabsList>
-            <TabsContent value="attendance"><ReportsPageContent /></TabsContent>
+            <TabsContent value="attendance"><ReportsPageContent holidays={holidays} /></TabsContent>
             <TabsContent value="planning"><TrafficReports coverage={profile.traffic_coverage} /></TabsContent>
           </Tabs>
         )
@@ -202,7 +207,7 @@ interface MemberRow {
   absent: number
 }
 
-function ReportsPageContent() {
+function ReportsPageContent({ holidays }: { holidays: PublicHolidays }) {
   const [timeframe, setTimeframe] = useState<Timeframe>("week")
   const [currentDate, setCurrentDate] = useState(() => new Date())
   const [isCalendarOpen, setIsCalendarOpen] = useState(false)
@@ -234,12 +239,18 @@ function ReportsPageContent() {
   )
   const scope = agencyFilter === "all" ? "everyone" : (agencies.find(([id]) => id === agencyFilter)?.[1] ?? "everyone")
 
-  const workingDays = useMemo(() => workingDaysElapsed(start, end), [start, end])
+  const workingDays = useMemo(() => workingDaysElapsed(start, end, holidays), [start, end, holidays])
   const bands = useMemo(() => bandCounts(records), [records])
   const previousBands = useMemo(() => bandCounts(previousRecords), [previousRecords])
 
   const members = useMemo<MemberRow[]>(() => {
     const rows = new Map<string, MemberRow>()
+    const employeePlans = new Map(employees.map((employee) => [employee.id, employee]))
+    const byEmployee = recordsByEmployee(records)
+    const startKey = dateKey(start)
+    const endKey = dateKey(end)
+    const todayKey = dateKey(new Date())
+    const holidayDays = Object.keys(holidays).filter((day) => day >= startKey && day <= endKey && day <= todayKey)
     const blank = (employee: MemberRow["employee"]): MemberRow => ({ employee, bands: [0, 0, 0, 0], lateTotal: 0, present: 0, absent: 0 })
     for (const employee of activeRoster(employees)) rows.set(employee.id, blank(employee))
     for (const record of records) {
@@ -253,10 +264,14 @@ function ReportsPageContent() {
     }
     for (const row of rows.values()) {
       row.lateTotal = row.bands[1] + row.bands[2] + row.bands[3]
-      row.absent = Math.max(workingDays - row.present, 0)
+      const employee = employeePlans.get(row.employee.id)
+      const holidayAdjustment = holidayDays.filter((day) =>
+        (employee && isExpected(employee, day, holidays)) || byEmployee.get(row.employee.id)?.has(day)
+      ).length
+      row.absent = Math.max(workingDays + holidayAdjustment - row.present, 0)
     }
     return [...rows.values()].sort((a, b) => a.employee.name.localeCompare(b.employee.name))
-  }, [employees, records, workingDays])
+  }, [employees, records, workingDays, start, end, holidays])
 
   const callouts = useMemo(
     () => ({
@@ -370,6 +385,7 @@ function ReportsPageContent() {
         <div className="flex flex-wrap items-center gap-3">
           <EmailReportDialog start={start} end={end} periodLabel={label} />
           <ExportMenu
+            holidays={holidays}
             employees={employees}
             records={records}
             dateRange={{ start, end }}

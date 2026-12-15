@@ -18,7 +18,7 @@ import { Calendar, Check, Clock, Loader2, LogIn, LogOut, Timer, type LucideIcon 
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { LateReason } from "@/components/late-reason"
 import { WorkLocationNote } from "@/components/work-location-note"
-import { placeOf } from "@/components/staff-today-view"
+import { recordedLocation } from "@/lib/report-locations"
 import { PageHeader } from "@/components/ui/page-header"
 import { FilterChip, PeriodStepper, SectionCard, SectionHeader, TonePill } from "@/components/ui/section-card"
 import { average, clockOf, dateKey, formatClock, hoursOf, minutesOfDay } from "@/lib/attendance-insights"
@@ -60,7 +60,7 @@ function Stat({ icon, title, value, note }: { icon: LucideIcon; title: string; v
 
 export default function MyAttendancePage() {
   const { profile } = useProfile()
-  const { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, applyWorkLocationNote, plan } = useMyAttendance(365)
+  const { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, applyWorkLocationNote } = useMyAttendance(365)
   // Null until someone steps away from the current month.
   const [picked, setPicked] = useState<Date | null>(null)
   const [lateOnly, setLateOnly] = useState(false)
@@ -220,9 +220,9 @@ export default function MyAttendancePage() {
               </thead>
               <tbody>
                 {rows.map((record) => {
-                  const place = placeOf(record, plan)
+                  const place = recordedLocation(record)
                   const agency = record.employee?.agency?.name
-                  const where = place === "Home" ? "Worked from home" : place === "Office" ? (agency ? `At ${agency}` : "At the office") : "Off-site"
+                  const where = place === "On-site" && agency ? `At ${agency}` : place
                   return (
                     <tr key={record.id} className="border-b border-line last:border-b-0 [&>td]:py-[13px]">
                       <td className="pl-6">

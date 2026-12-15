@@ -16,15 +16,16 @@ import { EmployeeSchedule } from "@/components/employee-schedule"
 import { RequireRole } from "@/components/require-role"
 import { useAttendanceRange } from "@/hooks/use-attendance"
 import { api, ApiError } from "@/lib/api"
+import { EMPTY_PUBLIC_HOLIDAYS } from "@/lib/report-locations"
 import { clockOf, dateKey, isExpected, recordsByEmployee, workdaysBetween } from "@/lib/attendance-insights"
 import { cn, pluralize } from "@/lib/utils"
-import { ADMIN_ROLES, USER_MANAGER_ROLES, type Agency, type AttendanceRecord, type Employee } from "@/lib/types"
+import { ADMIN_ROLES, USER_MANAGER_ROLES, type Agency, type AttendanceRecord, type Employee, type PublicHolidays } from "@/lib/types"
 
 const PAGE_SIZE = 9
 
 type Filter = "all" | "active" | "inactive" | "unassigned"
 
-function todayStatus(employee: Employee, record: AttendanceRecord | undefined, todayKey: string): { label: string; tone: Tone } {
+function todayStatus(employee: Employee, record: AttendanceRecord | undefined, todayKey: string, holidays: PublicHolidays): { label: string; tone: Tone } {
   if (record) {
     if (record.clock_out_time) return { label: `Out · ${clockOf(record.clock_out_time)}`, tone: "neutral" }
     return record.status === "late"
@@ -32,11 +33,11 @@ function todayStatus(employee: Employee, record: AttendanceRecord | undefined, t
       : { label: `In · ${clockOf(record.clock_in_time)}`, tone: "success" }
   }
   if (!employee.is_active) return { label: "Inactive", tone: "neutral" }
-  if (!isExpected(employee, todayKey)) return { label: "Off today", tone: "info" }
+  if (!isExpected(employee, todayKey, holidays)) return { label: holidays[todayKey] ? "Public holiday" : "Off today", tone: "info" }
   return { label: "Not in yet", tone: "neutral" }
 }
 
-function EmployeesPageContent({ canSetPasswords }: { canSetPasswords: boolean }) {
+function EmployeesPageContent({ canSetPasswords, holidays }: { canSetPasswords: boolean; holidays: PublicHolidays }) {
   const [now] = useState(() => new Date())
   const todayKey = dateKey(now)
   const [employees, setEmployees] = useState<Employee[]>([])
@@ -104,7 +105,7 @@ function EmployeesPageContent({ canSetPasswords }: { canSetPasswords: boolean })
       if (record) {
         expected += 1
         present += 1
-      } else if (key !== todayKey && isExpected(employee, key)) {
+      } else if (key !== todayKey && isExpected(employee, key, holidays)) {
         expected += 1
       }
     }
@@ -229,7 +230,7 @@ function EmployeesPageContent({ canSetPasswords }: { canSetPasswords: boolean })
             </thead>
             <tbody>
               {pageRows.map((employee) => {
-                const status = todayStatus(employee, byEmployee.get(employee.id)?.get(todayKey), todayKey)
+                const status = todayStatus(employee, byEmployee.get(employee.id)?.get(todayKey), todayKey, holidays)
                 const rate = monthRate(employee)
                 const pct = rate == null ? null : Math.round(rate * 100)
                 return (
@@ -323,7 +324,7 @@ function EmployeesPageContent({ canSetPasswords }: { canSetPasswords: boolean })
 export default function EmployeesPage() {
   return (
     <RequireRole allowed={ADMIN_ROLES}>
-      {(profile) => <EmployeesPageContent canSetPasswords={USER_MANAGER_ROLES.includes(profile.role)} />}
+      {(profile) => <EmployeesPageContent canSetPasswords={USER_MANAGER_ROLES.includes(profile.role)} holidays={profile.public_holidays ?? EMPTY_PUBLIC_HOLIDAYS} />}
     </RequireRole>
   )
 }

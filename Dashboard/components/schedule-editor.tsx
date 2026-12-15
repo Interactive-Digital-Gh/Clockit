@@ -264,9 +264,10 @@ function ScheduleFields({ employeeId, week, data, trafficWorkspace = false, onSa
   }
 
   const datedFields = <div className="divide-y border-y">
-    {data.days.map((day, i) => <label key={day.day} className="flex items-center justify-between gap-2 py-1.5 text-sm">{format(parseISO(day.day), "EEE d MMM")}
+    {data.days.map((day, i) => <label key={day.day} className="flex items-center justify-between gap-2 py-1.5 text-sm">
+      <span>{format(parseISO(day.day), "EEE d MMM")}{day.public_holiday && <span className="block text-xs text-ink-tertiary">{day.public_holiday}</span>}</span>
       <ScheduleSelect className={selectStyle} value={assignments[i] ?? ""} onChange={e => assign(i, (e.target.value || null) as StaffLocation | null)}>
-        <option value="">{day.regular ? `Usual · ${workLabels[day.regular]}` : "No assignment"}</option>
+        <option value="">{day.public_holiday ? "Public holiday · Off duty" : day.regular ? `Usual · ${workLabels[day.regular]}` : "No assignment"}</option>
         <option value="office">{workLabels.office}</option>
         <option value="home">{workLabels.remote}</option>
         <option value="off_site">{workLabels.off_site}{day.assignment === "off_site" && day.detail ? ` · ${day.detail}` : ""}</option>

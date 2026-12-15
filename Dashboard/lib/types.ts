@@ -19,12 +19,14 @@ export interface Agency {
 }
 
 export type WorkMode = "office" | "remote" | "off_site" | "off"
+export type PublicHolidays = Readonly<Record<string, string>>
 export interface WorkPattern { pattern?: "cycle" | "monthly"; starts_on: string; weeks: WorkMode[][] }
 export interface WorkSchedule extends WorkPattern { previous?: WorkPattern[] }
 export interface PersonalSchedule {
   work_schedule: WorkSchedule | null
   assignments: Record<string, WorkMode>
   agency: string | null
+  public_holidays?: PublicHolidays
 }
 
 export interface Employee {
@@ -99,6 +101,7 @@ export interface Profile {
   is_traffic_mailbox: boolean
   traffic_coverage?: TrafficCoverage | null
   announcements_enabled?: boolean
+  public_holidays?: PublicHolidays
   has_google: boolean
   has_password: boolean
 }
@@ -119,6 +122,7 @@ export type StaffLocation = "office" | "home" | "off_site" | "client_program" | 
 export interface ScheduleDay {
   day: string
   regular: WorkMode | null
+  public_holiday?: string | null
   assignment: StaffLocation | null
   detail: string | null
   revision: number

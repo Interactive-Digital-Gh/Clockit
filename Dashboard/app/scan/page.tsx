@@ -194,7 +194,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
   const handleClockIn = useCallback(async (returnTo: Status) => {
     setStatus("clocking-in")
     try {
-      const location = t || effectiveMode(plan, dateKey(new Date())) === "remote" ? {} : await getLocation()
+      const location = t ? {} : await getLocation()
       const record = await api.myClockIn({ ...location, ...(t ? { qr_token: `${window.location.origin}/scan?t=${encodeURIComponent(t)}` } : {}) })
       setToday(record)
       setStatus("done")
@@ -202,7 +202,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
       toast.error(error instanceof ApiError ? error.message : "Could not clock in — try again.")
       setStatus(error instanceof ApiError && error.status === 409 && t ? "expired" : returnTo)
     }
-  }, [t, plan])
+  }, [t])
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] ?? ""
   const activeSession = today?.sessions?.find((visit) => !visit.clock_out_time) ?? today
@@ -215,6 +215,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
   const mode = !t && now ? effectiveMode(plan, dateKey(now)) : undefined
   const fromHome = mode === "remote"
   const offsite = mode === "off_site"
+  const holiday = mode === "off" && now && plan?.public_holidays?.[dateKey(now)]
   const notePending = today?.work_location_note_required && !today.work_location_note
   const worked = today && now ? duration(minutesWorked(today, now)) : "—"
 
@@ -308,7 +309,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
     dial = (
       <ClockDial progress={now ? now.getMinutes() / 60 : 0} tone={lateNow ? "warning" : "brand"}>
         <DialTime
-          top={t ? "Front desk code" : fromHome ? "Working from home" : offsite ? "Offsite work" : "Using your location"}
+          top={t ? "Front desk code" : holiday ? "Public holiday" : fromHome ? "Home day scheduled" : offsite ? "Offsite work scheduled" : "Using your location"}
           value={now ? clock(now) : "––:––"}
           bottom={now ? format(now, "EEEE, d MMMM") : " "}
         />
@@ -317,6 +318,8 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
     title = now ? greeting(now, firstName) : " "
     detail = !now ? " " : returning ? (
       <StatusLine tone="success">Welcome back</StatusLine>
+    ) : holiday ? (
+      <StatusLine tone="success">{holiday}</StatusLine>
     ) : lateNow ? (
       <StatusLine tone="warning">{spell(lateBy)} after your shift started</StatusLine>
     ) : fromHome ? (

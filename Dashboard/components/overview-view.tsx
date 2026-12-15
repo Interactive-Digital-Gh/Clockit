@@ -22,7 +22,8 @@ import {
   workdaysBetween,
 } from "@/lib/attendance-insights"
 import { cn, pluralize } from "@/lib/utils"
-import type { AttendanceRecord, Employee } from "@/lib/types"
+import { EMPTY_PUBLIC_HOLIDAYS } from "@/lib/report-locations"
+import type { AttendanceRecord, Employee, PublicHolidays } from "@/lib/types"
 
 const POLL_MS = 60_000
 /** An agency below this share of staff in gets the warning colour. */
@@ -36,14 +37,14 @@ function greeting(now: Date): string {
 }
 
 /** Share of the people expected on `day` who clocked in, or null when nobody was expected. */
-function attendanceRate(roster: Employee[], byEmployee: Map<string, Map<string, AttendanceRecord>>, day: string) {
+function attendanceRate(roster: Employee[], byEmployee: Map<string, Map<string, AttendanceRecord>>, day: string, holidays: PublicHolidays) {
   let expected = 0
   let present = 0
   let clockedOut = 0
   let late = 0
   for (const employee of roster) {
     const record = byEmployee.get(employee.id)?.get(day)
-    if (!record && !isExpected(employee, day)) continue
+    if (!record && !isExpected(employee, day, holidays)) continue
     expected += 1
     if (record) {
       present += 1
@@ -58,6 +59,7 @@ export function OverviewView() {
   const [now] = useState(() => new Date())
   const todayKey = dateKey(now)
   const { profile } = useProfile()
+  const holidays = profile?.public_holidays ?? EMPTY_PUBLIC_HOLIDAYS
   const [agencyFilter, setAgencyFilter] = useState("all")
   const [search, setSearch] = useState("")
 
@@ -77,12 +79,12 @@ export function OverviewView() {
   const byEmployee = useMemo(() => recordsByEmployee(records), [records])
   const agencyLabel = agencyFilter === "all" ? "All agencies" : (agencies.find(([id]) => id === agencyFilter)?.[1] ?? "")
 
-  const today = useMemo(() => attendanceRate(roster, byEmployee, todayKey), [roster, byEmployee, todayKey])
+  const today = useMemo(() => attendanceRate(roster, byEmployee, todayKey, holidays), [roster, byEmployee, todayKey, holidays])
   const lastWeekSameDay = subDays(now, 7)
   const lastWeek = useMemo(
-    () => attendanceRate(roster, byEmployee, dateKey(lastWeekSameDay)),
+    () => attendanceRate(roster, byEmployee, dateKey(lastWeekSameDay), holidays),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [roster, byEmployee, todayKey]
+    [roster, byEmployee, todayKey, holidays]
   )
   const attendanceDelta =
     today.rate != null && lastWeek.rate != null && lastWeek.present > 0
@@ -96,9 +98,9 @@ export function OverviewView() {
     return shown
       .map(([id, name]) => {
         const staff = roster.filter((e) => e.agency?.id === id)
-        const day = attendanceRate(staff, byEmployee, todayKey)
+        const day = attendanceRate(staff, byEmployee, todayKey, holidays)
         const history = earlier.flatMap((key) => {
-          const past = attendanceRate(staff, byEmployee, key)
+          const past = attendanceRate(staff, byEmployee, key, holidays)
           // Days with no clock-ins at all are holidays or gaps in the data, not 0% days.
           return past.rate != null && past.present > 0 ? [past.rate] : []
         })
@@ -108,7 +110,7 @@ export function OverviewView() {
       .filter((row) => row.expected > 0)
       .sort((a, b) => b.expected - a.expected)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agencies, agencyFilter, roster, byEmployee, todayKey])
+  }, [agencies, agencyFilter, roster, byEmployee, todayKey, holidays])
 
   // On-time share of clock-ins for each recent working day, oldest first.
   const onTimeTrend = useMemo(() => {

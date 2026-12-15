@@ -21,6 +21,7 @@ import {
   type Tone,
 } from "@/components/ui/section-card"
 import { ExportMenu } from "@/components/export-menu"
+import { PublicHolidaysDialog } from "@/components/public-holidays-dialog"
 import { LOCATION_TITLE } from "@/components/session-details"
 import { RequireRole } from "@/components/require-role"
 import { useAttendanceRange, useEmployees } from "@/hooks/use-attendance"
@@ -43,7 +44,8 @@ import {
   type WeekRow,
 } from "@/lib/attendance-insights"
 import { cn, pluralize } from "@/lib/utils"
-import { VIEW_ALL_ROLES, type AttendanceRecord } from "@/lib/types"
+import { EMPTY_PUBLIC_HOLIDAYS } from "@/lib/report-locations"
+import { VIEW_ALL_ROLES, type AttendanceRecord, type PublicHolidays } from "@/lib/types"
 
 const PAGE_SIZE = 8
 
@@ -52,15 +54,12 @@ type Filter = "everyone" | "late" | "absent"
 export default function AttendancePage() {
   return (
     <RequireRole allowed={VIEW_ALL_ROLES}>
-      {/* Suspense: useSearchParams needs it during static prerender */}
-      <Suspense>
-        <AttendancePageContent />
-      </Suspense>
+      {(profile) => <Suspense><AttendancePageContent holidays={profile.public_holidays ?? EMPTY_PUBLIC_HOLIDAYS} /></Suspense>}
     </RequireRole>
   )
 }
 
-function AttendancePageContent() {
+function AttendancePageContent({ holidays }: { holidays: PublicHolidays }) {
   const [now] = useState(() => new Date())
   const [anchor, setAnchor] = useState(now)
   const [agencyFilter, setAgencyFilter] = useState("all")
@@ -81,7 +80,7 @@ function AttendancePageContent() {
   const agencies = useMemo(() => agencyOptions(employees), [employees])
   const agencyName = agencyFilter === "all" ? "All agencies" : (agencies.find(([id]) => id === agencyFilter)?.[1] ?? "All agencies")
 
-  const allRows = useMemo(() => buildWeekRows(employees, records, week, now), [employees, records, week, now])
+  const allRows = useMemo(() => buildWeekRows(employees, records, week, now, holidays), [employees, records, week, now, holidays])
   const scopedRows = useMemo(
     () => (agencyFilter === "all" ? allRows : allRows.filter((r) => r.employee.agency?.id === agencyFilter)),
     [allRows, agencyFilter]
@@ -125,7 +124,9 @@ function AttendancePageContent() {
         className="pb-1"
       >
         <AgencyPill value={agencyFilter} onChange={resetPage(setAgencyFilter)} agencies={agencies} />
+        <PublicHolidaysDialog holidays={holidays} />
         <ExportMenu
+          holidays={holidays}
           records={exportRecords}
           employees={exportRoster}
           dateRange={{ start: week[0], end: weekEnd }}
@@ -182,6 +183,7 @@ function AttendancePageContent() {
                   {week.map((day) => (
                     <th key={day.toISOString()} className={cn("px-1.5 text-center", isSameDay(day, now) && "text-ink")}>
                       {format(day, "EEE d")}
+                      {holidays[dateKey(day)] && <span className="block text-xs text-brand" title={holidays[dateKey(day)]}>Holiday</span>}
                     </th>
                   ))}
                   {!isOpen && <th className="pl-6">Late</th>}

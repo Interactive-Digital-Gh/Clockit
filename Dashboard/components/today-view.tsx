@@ -34,7 +34,7 @@ import {
   workWeek,
 } from "@/lib/attendance-insights"
 import { pluralize } from "@/lib/utils"
-import type { AttendanceRecord, Employee } from "@/lib/types"
+import type { AttendanceRecord, Employee, PublicHolidays } from "@/lib/types"
 
 const POLL_MS = 30_000
 const PAGE_SIZE = 8
@@ -51,7 +51,7 @@ const chartConfig = {
   average: { label: "Average clock-in", color: "var(--hr-bg-brand)" },
 } satisfies ChartConfig
 
-export function TodayView() {
+export function TodayView({ holidays }: { holidays: PublicHolidays }) {
   // One "now" per mount keeps every derived value on the same day.
   const [now] = useState(() => new Date())
   const todayKey = dateKey(now)
@@ -77,20 +77,20 @@ export function TodayView() {
     for (const employee of roster) {
       seen.add(employee.id)
       const record = byEmployee.get(employee.id)?.get(todayKey) ?? null
-      if (!record && !isExpected(employee, todayKey)) continue
-      out.push({ employee, record, streak: record ? lateStreak(byEmployee.get(employee.id), now) : 0 })
+      if (!record && !isExpected(employee, todayKey, holidays)) continue
+      out.push({ employee, record, streak: record ? lateStreak(byEmployee.get(employee.id), now, holidays) : 0 })
     }
     // Clock-ins from anyone no longer on the active roster still belong on today's list.
     for (const record of todayRecords) {
       if (seen.has(record.employee_id) || !record.employee) continue
-      out.push({ employee: record.employee, record, streak: lateStreak(byEmployee.get(record.employee_id), now) })
+      out.push({ employee: record.employee, record, streak: lateStreak(byEmployee.get(record.employee_id), now, holidays) })
     }
     return out.sort((a, b) => {
       if (a.record && b.record) return b.record.clock_in_time.localeCompare(a.record.clock_in_time)
       if (a.record || b.record) return a.record ? -1 : 1
       return a.employee.name.localeCompare(b.employee.name)
     })
-  }, [roster, byEmployee, todayRecords, todayKey, now])
+  }, [roster, byEmployee, todayRecords, todayKey, now, holidays])
 
   const counts = useMemo(() => {
     const inToday = rows.filter((r) => r.record).length
@@ -111,7 +111,7 @@ export function TodayView() {
   const currentPage = Math.min(page, pageCount)
   const pageRows = visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
 
-  const previous = previousWorkday(now)
+  const previous = previousWorkday(now, holidays)
   const previousCount = records.filter((r) => r.date === dateKey(previous)).length
   const delta = counts.inToday - previousCount
   const previousLabel = isSameDay(previous, subDays(now, 1)) ? "yesterday" : format(previous, "EEEE")
@@ -166,6 +166,7 @@ export function TodayView() {
         <div className="px-6 pt-6">
           <SectionHeader icon={Clock} title="Clock-ins today">
             <ExportMenu
+              holidays={holidays}
               records={todayRecords}
               employees={roster}
               dateRange={{ start: now, end: now }}

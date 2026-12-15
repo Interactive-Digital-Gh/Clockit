@@ -4,7 +4,7 @@
 import { addDays, format, isSameMonth, isWeekend, parseISO, startOfWeek, subDays } from "date-fns"
 
 import { effectiveMode } from "@/lib/report-locations"
-import type { AttendanceRecord, AttendanceSession, Employee } from "@/lib/types"
+import type { AttendanceRecord, AttendanceSession, Employee, PublicHolidays } from "@/lib/types"
 
 /** Mirrors Backend settings.shift_start_hour / shift_start_minute (08:30). */
 export const SHIFT_START_MINUTES = 8 * 60 + 30
@@ -64,9 +64,9 @@ export function workWeek(anchor: Date): Date[] {
   return Array.from({ length: 5 }, (_, i) => addDays(monday, i))
 }
 
-export function previousWorkday(date: Date): Date {
+export function previousWorkday(date: Date, holidays?: PublicHolidays): Date {
   let d = subDays(date, 1)
-  while (isWeekend(d)) d = subDays(d, 1)
+  while (isWeekend(d) || holidays?.[dateKey(d)]) d = subDays(d, 1)
   return d
 }
 
@@ -85,12 +85,12 @@ export function recordsByEmployee(records: AttendanceRecord[]): Map<string, Map<
 }
 
 /** Was this person expected in on `date`? Off-duty schedule days don't count as absences. */
-export function isExpected(employee: Employee, date: string): boolean {
-  return effectiveMode(employee, date) !== "off"
+export function isExpected(employee: Pick<Employee, "work_schedule" | "assignments">, date: string, holidays?: PublicHolidays): boolean {
+  return effectiveMode(employee, date, holidays) !== "off"
 }
 
 /** Consecutive working days, ending today, that the person clocked in late. */
-export function lateStreak(days: Map<string, AttendanceRecord> | undefined, today: Date): number {
+export function lateStreak(days: Map<string, AttendanceRecord> | undefined, today: Date, holidays?: PublicHolidays): number {
   if (!days) return 0
   let streak = 0
   let cursor = today
@@ -98,7 +98,7 @@ export function lateStreak(days: Map<string, AttendanceRecord> | undefined, toda
   for (let i = 0; i < 10; i++) {
     if (days.get(dateKey(cursor))?.status !== "late") break
     streak += 1
-    cursor = previousWorkday(cursor)
+    cursor = previousWorkday(cursor, holidays)
   }
   return streak
 }
@@ -143,7 +143,7 @@ export interface WeekRow {
 }
 
 /** One row per person for a Mon–Fri week: what happened each day plus totals. */
-export function buildWeekRows(employees: Employee[], records: AttendanceRecord[], week: Date[], now: Date = new Date()): WeekRow[] {
+export function buildWeekRows(employees: Employee[], records: AttendanceRecord[], week: Date[], now: Date = new Date(), holidays?: PublicHolidays): WeekRow[] {
   const byEmployee = recordsByEmployee(records)
   const todayKey = dateKey(now)
   const weekKeys = week.map(dateKey)
@@ -162,7 +162,7 @@ export function buildWeekRows(employees: Employee[], records: AttendanceRecord[]
         if (record.status === "late") late += 1
         return record
       }
-      if (!isExpected(employee, key)) return "off" as const
+      if (!isExpected(employee, key, holidays)) return "off" as const
       // Today only becomes an absence once the day is over.
       if (key >= todayKey) return "pending" as const
       expected += 1

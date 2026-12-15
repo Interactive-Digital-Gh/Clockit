@@ -70,8 +70,7 @@ export function useMyAttendance(limit = 90) {
     async () => {
       setWorking(true)
       try {
-        const mode = effectiveMode(plan, dateKey(new Date()))
-        const record = await api.myClockIn(mode === "remote" ? {} : await getLocation())
+        const record = await api.myClockIn(await getLocation())
         applyClockRecord(record)
         toast.success("Clocked in")
       } catch (error: unknown) {
@@ -80,7 +79,7 @@ export function useMyAttendance(limit = 90) {
         setWorking(false)
       }
     },
-    [plan, applyClockRecord]
+    [applyClockRecord]
   )
 
   const clockOut = React.useCallback(async () => {

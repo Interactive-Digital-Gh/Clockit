@@ -8,13 +8,13 @@ import { ClockDial } from "@/components/clock-dial"
 import { PageHeader } from "@/components/ui/page-header"
 import { SectionCard, SectionHeader, TonePill, type Tone } from "@/components/ui/section-card"
 import { clockOf, dateKey, hoursOf, workWeek } from "@/lib/attendance-insights"
-import { effectiveMode } from "@/lib/report-locations"
+import { effectiveMode, recordedLocation } from "@/lib/report-locations"
 import { cn } from "@/lib/utils"
 import { useMyAttendance } from "@/hooks/use-my-attendance"
 import { LateReason } from "@/components/late-reason"
 import { WorkLocationNote } from "@/components/work-location-note"
 import { useProfile } from "@/hooks/use-profile"
-import type { AttendanceRecord, WorkMode, PersonalSchedule } from "@/lib/types"
+import type { WorkMode } from "@/lib/types"
 
 const MODE: Record<WorkMode, { label: string; tone: Tone }> = {
   remote: { label: "Home", tone: "info" },
@@ -45,12 +45,6 @@ function greeting(now: Date, name: string): string {
   return name ? `${hello}, ${name}` : hello
 }
 
-/** Where a day was worked, as far as the record can say. */
-export function placeOf(record: AttendanceRecord, plan: PersonalSchedule | null): "Office" | "Home" | "Off-site" {
-  if (record.location_verified) return "Office"
-  return effectiveMode(plan, record.date) === "remote" ? "Home" : "Off-site"
-}
-
 /** Today for staff: clock in or out, see the plan, and add context to attendance. */
 export function StaffTodayView() {
   const { profile } = useProfile()
@@ -58,6 +52,7 @@ export function StaffTodayView() {
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] ?? ""
   const todayKey = now ? dateKey(now) : ""
+  const holiday = mode === "off" && plan?.public_holidays?.[todayKey]
   const isIn = !!today && !today.clock_out_time
   const isOut = !!today?.clock_out_time
   const late = today?.status === "late"
@@ -69,7 +64,8 @@ export function StaffTodayView() {
         mode === "remote" ? "You’re scheduled to work from home today."
           : mode === "office" ? `Office day${agency ? ` at ${agency}` : ""}.`
             : mode === "off_site" ? "You’re scheduled to work offsite today."
-            : mode === "off" ? "You’re not scheduled to work today."
+            : holiday ? `${holiday}, a public holiday.`
+              : mode === "off" ? "You’re not scheduled to work today."
               : "No work schedule is set for you yet."
       }`
 
@@ -115,7 +111,7 @@ export function StaffTodayView() {
       title = "Ready to start?"
       text = "Clock in when you start work."
     } else {
-      pill = <TonePill tone="neutral" className="px-[30px] py-1.5">{mode === "off" ? "Day off" : "No schedule"}</TonePill>
+      pill = <TonePill tone="neutral" className="px-[30px] py-1.5">{holiday ? "Public holiday" : mode === "off" ? "Day off" : "No schedule"}</TonePill>
       title = "Ready to start?"
       text = "Scan the Clockit code at the front desk with your phone, or clock in from here."
     }
@@ -169,6 +165,7 @@ export function StaffTodayView() {
             {week.map((day) => {
               const key = dateKey(day)
               const planned = effectiveMode(plan, key)
+              const holidayName = planned === "off" && plan?.public_holidays?.[key]
               const record = byDate.get(key)
               const isToday = key === todayKey
               return (
@@ -182,8 +179,9 @@ export function StaffTodayView() {
                     <TonePill
                       tone={MODE[planned].tone}
                       className={cn("min-w-20 justify-center py-1.5", planned === "remote" && "bg-brand-subtle text-brand", isToday && "bg-transparent")}
+                      title={holidayName || undefined}
                     >
-                      {MODE[planned].label}
+                      {holidayName ? "Holiday" : MODE[planned].label}
                     </TonePill>
                   )}
                   <span className="ml-auto text-sm leading-5 text-ink-secondary">
@@ -212,7 +210,7 @@ export function StaffTodayView() {
                 <div className="min-w-0">
                   <p className="text-base leading-6 font-medium text-ink">{format(parseISO(record.date), "EEE d MMM")}</p>
                   <p className="text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
-                    {placeOf(record, plan)} · {clockOf(record.clock_in_time)}
+                    {recordedLocation(record)} · {clockOf(record.clock_in_time)}
                     {record.clock_out_time ? ` to ${clockOf(record.clock_out_time)}` : ", no clock-out"}
                   </p>
                 </div>

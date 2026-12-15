@@ -9,7 +9,7 @@ export function planKind(row: TrafficEmployee): PlanKind {
   const label = row.planned
   if (label.startsWith("Working from home") || label.startsWith("Remote")) return "home"
   if (label.startsWith("Office")) return "office"
-  if (label.startsWith("Off duty")) return "off"
+  if (label.startsWith("Off duty") || label.startsWith("Public holiday: ")) return "off"
   if (label.startsWith("Off-site") || label.startsWith("Client program")) return "away"
   return "unset"
 }

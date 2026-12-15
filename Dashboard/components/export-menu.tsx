@@ -12,12 +12,13 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { startTelemetryAction } from "@/lib/client-diagnostics"
 import { exportAttendanceReport } from "@/lib/export-utils"
-import type { AttendanceRecord, Employee } from "@/lib/types"
+import type { AttendanceRecord, Employee, PublicHolidays } from "@/lib/types"
 
 interface ExportMenuProps {
   employees?: Employee[]
   records: AttendanceRecord[]
   dateRange?: { start: Date; end: Date }
+  holidays?: PublicHolidays
   filenamePrefix?: string
   /** "default" is the solid brand button, for a page whose main action is exporting. */
   variant?: "outline" | "default"
@@ -32,7 +33,7 @@ const exportOptions = {
   csv: { label: "CSV", icon: FileText, color: "text-muted-foreground" },
 }
 
-export function ExportMenu({ records, employees, dateRange, filenamePrefix = "attendance_report", variant, size }: ExportMenuProps) {
+export function ExportMenu({ records, employees, dateRange, holidays, filenamePrefix = "attendance_report", variant, size }: ExportMenuProps) {
   const handleExport = async (exportFormat: ExportFormat) => {
     if (records.length === 0 && !employees?.length) {
       toast.error("No data to export", { description: "Adjust your filters to include some records." })
@@ -51,6 +52,7 @@ export function ExportMenu({ records, employees, dateRange, filenamePrefix = "at
         filename: `${filenamePrefix}_${dateSuffix}.${ext}`,
         dateRange,
         employees,
+        holidays,
       })
       done()
       toast.success("Report exported", { description: `Your ${exportFormat.toUpperCase()} file has been downloaded.` })

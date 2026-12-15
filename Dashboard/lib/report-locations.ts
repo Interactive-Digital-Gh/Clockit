@@ -1,6 +1,7 @@
-import type { AttendanceRecord, Employee, WorkSchedule } from "./types"
+import type { AttendanceRecord, Employee, PersonalSchedule, PublicHolidays, WorkSchedule } from "./types"
 
-export const SCHEDULE_NOTE = "Dated assignments take priority over recurring schedules. Remote / unverified means the clock-in had no office verification."
+export const SCHEDULE_NOTE = "Dated assignments take priority over public holidays and recurring schedules. Remote / unverified means the clock-in had no office verification."
+export const EMPTY_PUBLIC_HOLIDAYS: PublicHolidays = Object.freeze({})
 export type ReportRecord = AttendanceRecord & { planned?: string; actual?: string; schedule_check?: string; missing?: boolean }
 export function plannedMode(schedule: WorkSchedule | null | undefined, date: string) {
   if (!schedule) return undefined
@@ -12,10 +13,21 @@ export function plannedMode(schedule: WorkSchedule | null | undefined, date: str
     : Math.floor((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${pattern.starts_on}T00:00:00Z`)) / 604800000) % pattern.weeks.length
   return pattern.weeks[week]?.[weekday]
 }
-export function effectiveMode(plan: Pick<Employee, "work_schedule" | "assignments"> | null | undefined, date: string) {
-  return plan?.assignments?.[date] ?? plannedMode(plan?.work_schedule, date)
+type WorkPlan = Pick<Employee, "work_schedule" | "assignments"> & Pick<PersonalSchedule, "public_holidays">
+
+export function effectiveMode(plan: WorkPlan | null | undefined, date: string, holidays = plan?.public_holidays) {
+  return plan?.assignments?.[date] ?? (holidays?.[date] ? "off" : plannedMode(plan?.work_schedule, date))
 }
-export function prepareReportRows(records: AttendanceRecord[], employees?: Employee[], range?: { start: Date; end: Date }): ReportRecord[] {
+
+export function recordedLocation(record: AttendanceRecord) {
+  const sessions = record.sessions?.length ? record.sessions : [record]
+  const onSite = sessions.some((session) => session.location_verified === true)
+  const unverified = sessions.some((session) => session.location_verified !== true)
+  if (!record.sessions?.length && record.location_verified === undefined) return "Unknown"
+  return onSite && unverified ? "Mixed on-site / unverified" : onSite ? "On-site" : "Remote / unverified"
+}
+
+export function prepareReportRows(records: AttendanceRecord[], employees?: Employee[], range?: { start: Date; end: Date }, holidays?: PublicHolidays): ReportRecord[] {
   const roster = new Map(employees?.map((employee) => [employee.id, employee]))
   const rows = [...records] as ReportRecord[]
   if (employees && range) {
@@ -32,13 +44,13 @@ export function prepareReportRows(records: AttendanceRecord[], employees?: Emplo
   const now = new Date()
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
   return rows.map((row) => {
-    const mode = effectiveMode(roster.get(row.employee_id) ?? row.employee, row.date)
-    const sessions = row.sessions?.length ? row.sessions : [row]
-    const onSite = sessions.some((s) => s.location_verified === true)
-    const unverified = sessions.some((s) => s.location_verified !== true)
-    const actual = row.missing ? "No clock-in" : row.location_verified === undefined && !row.sessions?.length ? "Unknown" : onSite && unverified ? "Mixed on-site / unverified" : onSite ? "On-site" : "Remote / unverified"
+    const plan: WorkPlan | null | undefined = roster.get(row.employee_id) ?? row.employee
+    const mode = effectiveMode(plan, row.date, holidays)
+    const holiday = plan?.assignments?.[row.date] ? undefined : holidays?.[row.date]
+    const actual = row.missing ? "No clock-in" : recordedLocation(row)
+    const onSite = actual === "On-site" || actual === "Mixed on-site / unverified"
     const check = row.missing ? row.date > today ? "Not yet due" : mode === "off" ? "Not scheduled" : mode ? "No clock-in" : "Schedule not set"
       : mode === "office" && !onSite ? "Office expected; unverified" : mode === "remote" && onSite ? "Remote planned; on-site recorded" : mode === "off_site" && onSite ? "Off-site planned; on-site recorded" : mode === "off" ? "Off-duty clock-in" : !mode ? "Schedule not set" : "Recorded"
-    return { ...row, planned: mode === "office" ? "Office" : mode === "remote" ? "Remote" : mode === "off_site" ? "Off-site" : mode === "off" ? "Off duty" : "Not set", actual, schedule_check: check }
+    return { ...row, planned: holiday ? `Public holiday: ${holiday}` : mode === "office" ? "Office" : mode === "remote" ? "Remote" : mode === "off_site" ? "Off-site" : mode === "off" ? "Off duty" : "Not set", actual, schedule_check: check }
   }).sort((a, b) => a.date.localeCompare(b.date) || (a.employee?.name ?? "").localeCompare(b.employee?.name ?? ""))
 }
