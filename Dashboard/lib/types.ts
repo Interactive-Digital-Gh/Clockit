@@ -49,7 +49,9 @@ export interface AttendanceSession {
   clock_out_time: string | null
   verification_method: string
   location_verified: boolean
-  verification_source: "office_qr" | "office_ip" | "office_gps" | "office_subnet" | "off_site"
+  verification_source: "office_qr" | "office_ip" | "office_gps" | "office_subnet" | "off_site" | "hr_assisted"
+  clocked_in_by?: string | null
+  clock_in_reason?: string | null
   clock_in_public_ip: string | null
   clock_in_local_ip: string | null
   clock_in_latitude: number | null
@@ -68,7 +70,7 @@ export interface AttendanceRecord {
   total_hours: number | null
   employee_id: string
   location_verified?: boolean
-  verification_source?: "office_qr" | "office_ip" | "office_gps" | "office_subnet" | "off_site"
+  verification_source?: AttendanceSession["verification_source"]
   clock_in_public_ip?: string | null
   clock_in_local_ip?: string | null
   clock_in_latitude?: number | null

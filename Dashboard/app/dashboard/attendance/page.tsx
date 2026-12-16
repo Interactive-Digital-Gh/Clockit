@@ -21,6 +21,7 @@ import {
   type Tone,
 } from "@/components/ui/section-card"
 import { ExportMenu } from "@/components/export-menu"
+import { EmployeeClockInDialog } from "@/components/employee-clock-in-dialog"
 import { PublicHolidaysDialog } from "@/components/public-holidays-dialog"
 import { LOCATION_TITLE } from "@/components/session-details"
 import { RequireRole } from "@/components/require-role"
@@ -54,13 +55,20 @@ type Filter = "everyone" | "late" | "absent"
 export default function AttendancePage() {
   return (
     <RequireRole allowed={VIEW_ALL_ROLES}>
-      {(profile) => <Suspense><AttendancePageContent holidays={profile.public_holidays ?? EMPTY_PUBLIC_HOLIDAYS} /></Suspense>}
+      {(profile) => (
+        <Suspense>
+          <AttendancePageContent holidays={profile.public_holidays ?? EMPTY_PUBLIC_HOLIDAYS} canClockInEmployees={profile.role === "hr"} />
+        </Suspense>
+      )}
     </RequireRole>
   )
 }
 
-function AttendancePageContent({ holidays }: { holidays: PublicHolidays }) {
-  const [now] = useState(() => new Date())
+function AttendancePageContent({ holidays, canClockInEmployees }: {
+  holidays: PublicHolidays
+  canClockInEmployees: boolean
+}) {
+  const [now, setNow] = useState(() => new Date())
   const [anchor, setAnchor] = useState(now)
   const [agencyFilter, setAgencyFilter] = useState("all")
   const [filter, setFilter] = useState<Filter>("everyone")
@@ -74,7 +82,7 @@ function AttendancePageContent({ holidays }: { holidays: PublicHolidays }) {
   const isCurrentWeek = isSameDay(week[0], workWeek(now)[0])
 
   const { employees, isLoading: employeesLoading } = useEmployees()
-  const { records, isLoading: recordsLoading } = useAttendanceRange(dateKey(week[0]), dateKey(weekEnd))
+  const { records, isLoading: recordsLoading, refresh } = useAttendanceRange(dateKey(week[0]), dateKey(weekEnd))
   const isLoading = employeesLoading || recordsLoading
 
   const agencies = useMemo(() => agencyOptions(employees), [employees])
@@ -123,6 +131,15 @@ function AttendancePageContent({ holidays }: { holidays: PublicHolidays }) {
         description={`${agencyName} · ${scopedRows.length} ${pluralize(scopedRows.length, "person", "people")}`}
         className="pb-1"
       >
+        {canClockInEmployees && (
+          <EmployeeClockInDialog employees={employees} selectedId={selectedId} onClockIn={(employeeId) => {
+            const currentTime = new Date()
+            setNow(currentTime)
+            if (!isSameDay(week[0], workWeek(currentTime)[0])) setAnchor(currentTime)
+            setSelectedId(employeeId)
+            refresh()
+          }} />
+        )}
         <AgencyPill value={agencyFilter} onChange={resetPage(setAgencyFilter)} agencies={agencies} />
         <PublicHolidaysDialog holidays={holidays} />
         <ExportMenu
@@ -224,7 +241,15 @@ function AttendancePageContent({ holidays }: { holidays: PublicHolidays }) {
           />
         </SectionCard>
 
-        {selected && <PersonPanel row={selected} week={week} now={now} onClose={() => setSelectedId(null)} />}
+        {selected && (
+          <PersonPanel
+            row={selected}
+            week={week}
+            now={now}
+            weekendRecords={records.filter((record) => record.employee_id === selectedId && record.date > dateKey(week[4]))}
+            onClose={() => setSelectedId(null)}
+          />
+        )}
       </div>
     </div>
   )
@@ -378,15 +403,27 @@ function DayTimeline({ record, isToday, now }: { record: AttendanceRecord; isTod
   )
 }
 
-function PersonPanel({ row, week, now, onClose }: { row: WeekRow; week: Date[]; now: Date; onClose: () => void }) {
+function PersonPanel({ row, week, now, weekendRecords, onClose }: {
+  row: WeekRow
+  week: Date[]
+  now: Date
+  weekendRecords: AttendanceRecord[]
+  onClose: () => void
+}) {
   const { employee } = row
   const firstName = employee.name.split(" ")[0]
   const todayKey = dateKey(now)
   const worked = row.days.filter((d): d is AttendanceRecord => typeof d !== "string")
   const averageArrival = average(worked.map((r) => minutesOfDay(r.clock_in_time)))
   // Newest first, and only days that have happened.
-  const days = week
-    .map((date, i) => ({ date, entry: row.days[i] }))
+  const days = [
+    ...week.map((date, i) => ({ date, entry: row.days[i] })),
+    ...[5, 6].map((offset) => {
+      const date = addDays(week[0], offset)
+      const entry = weekendRecords.find((record) => record.date === dateKey(date)) ?? ("off" as const)
+      return { date, entry }
+    }),
+  ]
     .filter(({ date, entry }) => dateKey(date) <= todayKey && entry !== "off")
     .reverse()
 
@@ -459,7 +496,8 @@ function PersonPanel({ row, week, now, onClose }: { row: WeekRow; week: Date[]; 
         {days.map(({ date, entry }) => {
           const isToday = dateKey(date) === todayKey
           const record = typeof entry === "string" ? null : entry
-          const remote = record && record.location_verified === false
+          const assisted = record?.verification_source === "hr_assisted"
+          const location = assisted ? " · HR-assisted" : record?.location_verified === false ? " · Remote" : ""
           return (
             <li key={date.toISOString()} className="border-b border-line pt-4 pb-3.5">
               <div className="flex items-baseline justify-between gap-3">
@@ -471,7 +509,7 @@ function PersonPanel({ row, week, now, onClose }: { row: WeekRow; week: Date[]; 
                   title={record ? LOCATION_TITLE[record.verification_source ?? "off_site"] : undefined}
                 >
                   {record
-                    ? `In ${clockOf(record.clock_in_time)} · Out ${record.clock_out_time ? clockOf(record.clock_out_time) : isToday ? "Still in" : "—"}${remote ? " · Remote" : ""}`
+                    ? `In ${clockOf(record.clock_in_time)} · Out ${record.clock_out_time ? clockOf(record.clock_out_time) : isToday ? "Still in" : "—"}${location}`
                     : isToday
                       ? "Not in yet"
                       : "Absent"}
@@ -482,6 +520,14 @@ function PersonPanel({ row, week, now, onClose }: { row: WeekRow; week: Date[]; 
               ) : (
                 <div className="mt-2.5 h-3.5 rounded-full border border-line bg-canvas" />
               )}
+              {record?.sessions?.filter((session) => session.clocked_in_by).map((session) => (
+                <div key={session.id} className="mt-2 text-sm text-ink-secondary">
+                  <p className="wrap-anywhere">
+                    <span className="font-medium text-ink">HR clock-in at {clockOf(session.clock_in_time)}</span> · {session.clocked_in_by}
+                  </p>
+                  <p className="whitespace-pre-wrap wrap-anywhere">{session.clock_in_reason}</p>
+                </div>
+              ))}
               {record?.late_reason && (
                 <p className="mt-2 text-sm whitespace-pre-wrap wrap-anywhere text-ink-secondary">
                   <span className="font-medium text-ink">Late reason</span> · {record.late_reason}

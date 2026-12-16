@@ -12,6 +12,7 @@ export const LOCATION_TITLE: Record<string, string> = {
   office_gps: "Verified — device GPS was within the office geofence",
   office_subnet: "Verified — device reported an office WiFi subnet",
   off_site: "Remote — clocked in off the office network",
+  hr_assisted: "Clocked in by HR. Location unverified.",
 }
 
 export function LocationBadge({
@@ -32,7 +33,7 @@ export function LocationBadge({
           : "bg-amber-50 text-amber-700 border-amber-200"
       )}
     >
-      {locationVerified ? "On-site" : "Remote"}
+      {source === "hr_assisted" ? "HR-assisted" : locationVerified ? "On-site" : "Remote"}
     </Badge>
   )
 }

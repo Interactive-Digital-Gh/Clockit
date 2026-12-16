@@ -99,6 +99,11 @@ export const api = {
       body: JSON.stringify(body),
     }),
   myClockOut: () => apiFetch<AttendanceRecord>("/attendance/my/clock-out", { method: "POST" }),
+  clockInEmployee: (employeeId: string, reason: string) =>
+    apiFetch<AttendanceRecord>("/attendance/employees/clock-in", {
+      method: "POST",
+      body: JSON.stringify({ employee_id: employeeId, reason }),
+    }),
   saveMyLateReason: (recordId: string, reason: string) =>
     apiFetch<void>(`/attendance/my/${recordId}/late-reason`, {
       method: "PUT",
@@ -197,7 +202,7 @@ export const api = {
     if (query.agency_id) params.set("agency_id", query.agency_id)
     if (query.status) params.set("status", query.status)
     params.set("limit", String(query.limit ?? 5000))
-    return apiFetch<AttendanceRecord[]>(`/attendance?${params.toString()}`)
+    return apiFetch<AttendanceRecord[]>(`/attendance?${params.toString()}`, { cache: "no-store" })
   },
 
   createAgency: (body: { name: string; agency_code?: string; address?: string }) =>

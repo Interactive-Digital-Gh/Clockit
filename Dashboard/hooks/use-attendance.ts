@@ -7,6 +7,7 @@ import type { AttendanceRecord, Employee } from "@/lib/types"
 /** Attendance for an inclusive YYYY-MM-DD range; optionally re-fetched on an interval. */
 export function useAttendanceRange(dateFrom: string, dateTo: string, pollMs?: number) {
   const [state, setState] = React.useState<{ key: string; records: AttendanceRecord[] | null } | null>(null)
+  const [refreshCount, refresh] = React.useReducer((count: number) => count + 1, 0)
   const key = `${dateFrom}:${dateTo}`
 
   React.useEffect(() => {
@@ -27,10 +28,10 @@ export function useAttendanceRange(dateFrom: string, dateTo: string, pollMs?: nu
       cancelled = true
       if (timer) clearInterval(timer)
     }
-  }, [dateFrom, dateTo, key, pollMs])
+  }, [dateFrom, dateTo, key, pollMs, refreshCount])
 
   const isLoading = state?.key !== key
-  return { records: isLoading ? [] : state.records ?? [], isLoading, isError: !isLoading && state.records === null }
+  return { records: isLoading ? [] : state.records ?? [], isLoading, isError: !isLoading && state.records === null, refresh }
 }
 
 export function useEmployees(enabled = true) {
