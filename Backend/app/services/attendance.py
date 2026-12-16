@@ -6,6 +6,7 @@ server-side.
 """
 
 from datetime import date, datetime, timezone
+from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -17,6 +18,14 @@ settings = get_settings()
 
 
 class WorkLocationNoteRequired(ValueError):
+    pass
+
+
+class ClockInEmployeeUnavailable(ValueError):
+    pass
+
+
+class AlreadyClockedIn(ValueError):
     pass
 
 
@@ -103,7 +112,7 @@ def get_open_session(db: Session, attendance_record_id) -> AttendanceSession | N
 
 def clock_in(
     db: Session,
-    employee: Employee,
+    employee_id: UUID,
     *,
     location_verified: bool = False,
     verification_source: str = "off_site",
@@ -112,47 +121,31 @@ def clock_in(
     latitude: float | None = None,
     longitude: float | None = None,
     verification_method: str = "manual",
+    clocked_in_by: str | None = None,
+    clock_in_reason: str | None = None,
 ) -> AttendanceRecord:
-    """Idempotent while already on-site: returns the record unchanged if a
-    session is already open. Otherwise opens a new session — the first one of
-    the day creates today's AttendanceRecord; later ones are re-entries after
-    a clock-out (leaving and coming back), tracked under the same day's
-    record. Never blocks — the location fields record where it happened."""
+    """Open a session on today's record, creating the record on the first visit.
+
+    Self clock-ins return any existing open session. Assisted clock-ins report
+    a conflict so HR knows their submission did not create a session.
+    """
+    # Serialize first clock-ins too, when there is no attendance row to lock.
+    employee = db.get(Employee, employee_id, populate_existing=True, with_for_update={"key_share": True})
+    assisted = clocked_in_by is not None
+    if employee is None or (assisted and not employee.is_active):
+        raise ClockInEmployeeUnavailable("Active employee not found.")
+
     now = datetime.now(timezone.utc)
     day = now.date()
-    record = get_today_record(db, employee.id, day=day, for_update=True)
+    record = get_today_record(db, employee_id, day=day, for_update=True)
     if record is not None and get_open_session(db, record.id) is not None:
+        if assisted:
+            raise AlreadyClockedIn("This employee is already clocked in.")
         return record
 
     note_required = not location_verified and employee.work_mode_on(day) == "office"
-
-    if record is not None:
-        db.add(
-            AttendanceSession(
-                attendance_record_id=record.id,
-                clock_in_time=now,
-                verification_method=verification_method,
-                location_verified=location_verified,
-                verification_source=verification_source,
-                clock_in_public_ip=public_ip,
-                clock_in_local_ip=local_ip,
-                clock_in_latitude=latitude,
-                clock_in_longitude=longitude,
-            )
-        )
-        record.clock_out_time = None  # back on-site
-        if note_required:
-            record.work_location_note_required = True
-        db.commit()
-        db.refresh(record)
-        return record
-
-    record = AttendanceRecord(
-        employee_id=employee.id,
-        date=day,
+    clock_in_details = dict(
         clock_in_time=now,
-        status="late" if is_late(now) else "present",
-        work_location_note_required=note_required,
         verification_method=verification_method,
         location_verified=location_verified,
         verification_source=verification_source,
@@ -161,19 +154,26 @@ def clock_in(
         clock_in_latitude=latitude,
         clock_in_longitude=longitude,
     )
-    db.add(record)
-    db.flush()  # assign record.id for the session FK
+    if record is None:
+        record = AttendanceRecord(
+            employee_id=employee_id,
+            date=day,
+            status="late" if is_late(now) else "present",
+            work_location_note_required=note_required,
+            **clock_in_details,
+        )
+        db.add(record)
+        db.flush()  # assign record.id for the session FK
+    else:
+        record.clock_out_time = None  # back on-site
+        if note_required:
+            record.work_location_note_required = True
     db.add(
         AttendanceSession(
             attendance_record_id=record.id,
-            clock_in_time=now,
-            verification_method=verification_method,
-            location_verified=location_verified,
-            verification_source=verification_source,
-            clock_in_public_ip=public_ip,
-            clock_in_local_ip=local_ip,
-            clock_in_latitude=latitude,
-            clock_in_longitude=longitude,
+            clocked_in_by=clocked_in_by,
+            clock_in_reason=clock_in_reason,
+            **clock_in_details,
         )
     )
     db.commit()

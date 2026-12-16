@@ -223,6 +223,9 @@ class AttendanceSession(Base):
     verification_source: Mapped[str] = mapped_column(
         String, nullable=False, server_default=text("'off_site'")
     )
+    # Keep the acting profile's email at the time of the assisted clock-in.
+    clocked_in_by: Mapped[str | None] = mapped_column(String)
+    clock_in_reason: Mapped[str | None] = mapped_column(String(500))
     clock_in_public_ip: Mapped[str | None] = mapped_column(String)
     clock_in_local_ip: Mapped[str | None] = mapped_column(String)
     clock_in_latitude: Mapped[float | None] = mapped_column(Numeric(9, 6))

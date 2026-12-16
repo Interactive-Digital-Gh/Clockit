@@ -207,6 +207,11 @@ class ClockInRequest(BaseModel):
     location_accuracy_m: float | None = None
 
 
+class EmployeeClockInRequest(BaseModel):
+    employee_id: uuid.UUID
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
 class LateReasonUpdate(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
@@ -222,6 +227,8 @@ class AttendanceSessionOut(ORMModel):
     verification_method: str
     location_verified: bool
     verification_source: str
+    clocked_in_by: str | None = None
+    clock_in_reason: str | None = None
     clock_in_public_ip: str | None = None
     clock_in_local_ip: str | None = None
     clock_in_latitude: float | None = None

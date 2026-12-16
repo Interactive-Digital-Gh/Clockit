@@ -20,6 +20,7 @@ from ..database import get_db
 from ..deps import Principal, get_current_admin, get_current_employee, get_principal, require_roles
 from ..models import (
     ADMIN_ROLES,
+    ROLE_HR,
     VIEW_ALL_ROLES,
     AttendanceQr,
     AttendanceQrSettings,
@@ -34,6 +35,7 @@ from ..schemas import (
     AttendanceQrSettingsUpdate,
     AttendanceWithEmployee,
     ClockInRequest,
+    EmployeeClockInRequest,
     LateReasonUpdate,
     PersonalSchedule,
     WorkLocationNoteUpdate,
@@ -101,7 +103,7 @@ def clock_in(
         verified, source = True, "office_qr"
     return svc.clock_in(
         db,
-        emp,
+        emp.id,
         verification_method="qr" if body.qr_token is not None else "manual",
         location_verified=verified,
         verification_source=source,
@@ -297,7 +299,7 @@ def my_clock_in_as_profile(
         verified, source = True, "office_qr"
     return svc.clock_in(
         db,
-        emp,
+        emp.id,
         verification_method="qr" if body.qr_token is not None else "manual",
         location_verified=verified,
         verification_source=source,
@@ -359,6 +361,27 @@ def save_work_location_note(
 
 
 # --- Admin (dashboard) ------------------------------------------------------
+@router.post("/employees/clock-in", response_model=AttendanceOut, status_code=status.HTTP_201_CREATED)
+def clock_in_employee(
+    body: EmployeeClockInRequest,
+    db: Session = Depends(get_db),
+    hr: Profile = Depends(require_roles(ROLE_HR)),
+):
+    try:
+        return svc.clock_in(
+            db,
+            body.employee_id,
+            verification_method="hr_assisted",
+            verification_source="hr_assisted",
+            clocked_in_by=hr.email,
+            clock_in_reason=body.reason,
+        )
+    except svc.ClockInEmployeeUnavailable as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except svc.AlreadyClockedIn as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
 @router.get("", response_model=list[AttendanceWithEmployee])
 def list_attendance(
     db: Session = Depends(get_db),
