@@ -9,7 +9,9 @@ import { ClockitLogo } from "@/components/clockit-logo"
 import { api } from "@/lib/api"
 import { watchQr } from "@/lib/qr-refresh"
 
-import styles from "./kiosk.module.css"
+import { ChristmasKiosk } from "./christmas-kiosk"
+import christmas from "./christmas.module.css"
+import classic from "./kiosk.module.css"
 
 // A handful of consecutive failed polls before we say anything — a single
 // blip (dev-server restart, brief network hiccup) shouldn't alarm whoever's
@@ -57,7 +59,8 @@ function formatCountdown(seconds: number) {
  * the admin-configured rotation interval causes it to change.
  *
  * The screen has no account, so it cannot know where it stands: name the
- * place in the address, e.g. /kiosk/qr-code?site=Accra%20HQ&desk=Reception. */
+ * place in the address, e.g. /kiosk/qr-code?site=Accra%20HQ&desk=Reception.
+ * Set theme=christmas or theme=classic to override the seasonal default. */
 export default function KioskQrCodePage() {
   const [qr, setQr] = useState<{ token: string; expiresAt: number | null } | null>(null)
   const [misses, setMisses] = useState(0)
@@ -119,11 +122,14 @@ export default function KioskQrCodePage() {
     }
   }
 
+  // Wait for the display's local clock before painting either theme.
+  if (!now) return null
+
   const params = new URLSearchParams(query)
   const site = params.get("site")?.trim().slice(0, 40) || null
   const desk = params.get("desk")?.trim().slice(0, 40) || null
   const stale = misses >= STALE_AFTER_MISSES
-  const remaining = expiresAt !== null && now ? Math.max(0, Math.ceil((expiresAt - now.getTime()) / 1000)) : null
+  const remaining = expiresAt !== null ? Math.max(0, Math.ceil((expiresAt - now.getTime()) / 1000)) : null
   const expired = remaining === 0
   const activeQr = expired ? null : qr
   let status = activeQr ? "Live" : "Loading"
@@ -137,35 +143,86 @@ export default function KioskQrCodePage() {
     caption = "Code expired. Waiting for a new code."
   }
   const state = status === "Live" ? "live" : "waiting"
-  const time = now ? format(now, "HH:mm") : ""
+  const theme = params.get("theme")
+  const festive = theme === "christmas" || (theme !== "classic" && now.getMonth() === 11)
+  const styles = festive ? christmas : classic
+  const fullscreenLabel = fullscreen === "active" ? "Exit fullscreen" : "Fullscreen"
+  const FullscreenIcon = fullscreen === "active" ? Minimize : Maximize
 
+  const company = (
+    <div className={styles.company} role="img" aria-label="The Ninani Group">
+      <span className={styles.companyBlock} />
+      <span className={styles.companyName} aria-hidden="true">
+        The<br />Ninani<br />Group
+      </span>
+    </div>
+  )
+  const fullscreenControl = fullscreen !== "unavailable" && (
+    <div>
+      <button
+        type="button"
+        className={styles.fullscreenButton}
+        onClick={toggleFullscreen}
+        aria-label={fullscreenLabel}
+        title={fullscreenLabel}
+      >
+        <FullscreenIcon size={16} aria-hidden="true" />
+        {!festive && fullscreenLabel}
+      </button>
+      {fullscreenError && (
+        <p className={styles.fullscreenError} role="status">
+          Fullscreen is unavailable here. Use your browser’s fullscreen controls.
+        </p>
+      )}
+    </div>
+  )
+  const live = (
+    <p className={styles.live} data-state={state} role="status">
+      <span className={styles.liveDot} aria-hidden="true" />
+      {status}
+    </p>
+  )
+  const code = (
+    <div className={styles.qr} role="img" aria-label={activeQr ? "Scan this QR code to clock in" : "Loading QR code"}>
+      {activeQr ? (
+        <StyledQrCode value={activeQr.token} size={640} variant="kiosk" className={styles.code} />
+      ) : (
+        <div className={styles.placeholder} />
+      )}
+    </div>
+  )
+  const expiry = remaining !== null && remaining > 0 ? (
+    <p className={styles.caption} role="timer">
+      Expires in <strong>{formatCountdown(remaining)}</strong>
+    </p>
+  ) : (
+    <p className={styles.caption}>{caption}</p>
+  )
+
+  if (festive) {
+    return (
+      <main ref={screenRef} className={styles.screen}>
+        <ChristmasKiosk
+          now={now}
+          location={[site, desk].filter(Boolean).join(" · ")}
+          company={company}
+          fullscreen={fullscreenControl}
+          code={code}
+          live={live}
+          expiry={expiry}
+        />
+      </main>
+    )
+  }
+
+  const time = format(now, "HH:mm")
   return (
     <main ref={screenRef} className={styles.screen} data-site={site ? "true" : "false"}>
       <div className={styles.info}>
         <div className={styles.header}>
-          <div className={styles.company} role="img" aria-label="The Ninani Group">
-            <span className={styles.companyBlock} />
-            <span className={styles.companyName} aria-hidden="true">
-              The<br />Ninani<br />Group
-            </span>
-          </div>
+          {company}
           <div className={styles.headerSide}>
-            {fullscreen !== "unavailable" && (
-              <div>
-                <button type="button" className={styles.fullscreenButton} onClick={toggleFullscreen}>
-                  {fullscreen === "active" ? (
-                    <><Minimize size={16} aria-hidden="true" /> Exit fullscreen</>
-                  ) : (
-                    <><Maximize size={16} aria-hidden="true" /> Fullscreen</>
-                  )}
-                </button>
-                {fullscreenError && (
-                  <p className={styles.fullscreenError} role="status">
-                    Fullscreen is unavailable here. Use your browser’s fullscreen controls.
-                  </p>
-                )}
-              </div>
-            )}
+            {fullscreenControl}
             <span className={styles.clock}>{time}</span>
           </div>
         </div>
@@ -176,8 +233,8 @@ export default function KioskQrCodePage() {
           <p className={styles.meta}>
             <span className={styles.metaDot} data-state={state} aria-hidden="true" />
             <span>
-              {[desk, now && format(now, "EEEE, d MMMM")].filter(Boolean).join(" · ")}
-              {now && <span className={styles.metaTime}> · {time}</span>}
+              {[desk, format(now, "EEEE, d MMMM")].filter(Boolean).join(" · ")}
+              <span className={styles.metaTime}> · {time}</span>
             </span>
           </p>
         </div>
@@ -200,26 +257,9 @@ export default function KioskQrCodePage() {
 
       <section className={styles.stage} aria-label="Clock-in code">
         <ClockitLogo className={`${styles.stageBrand} text-white`} />
-        <p className={styles.live} data-state={state} role="status">
-          <span className={styles.liveDot} aria-hidden="true" />
-          {status}
-        </p>
-
-        <div className={styles.qr} role="img" aria-label={activeQr ? "Scan this QR code to clock in" : "Loading QR code"}>
-          {activeQr ? (
-            <StyledQrCode value={activeQr.token} size={640} variant="kiosk" className={styles.code} />
-          ) : (
-            <div className={styles.placeholder} />
-          )}
-        </div>
-
-        {remaining !== null && remaining > 0 ? (
-          <p className={styles.caption} role="timer">
-            Expires in <strong>{formatCountdown(remaining)}</strong>
-          </p>
-        ) : (
-          <p className={styles.caption}>{caption}</p>
-        )}
+        {live}
+        {code}
+        {expiry}
       </section>
     </main>
   )
