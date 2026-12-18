@@ -256,6 +256,97 @@ class TrafficWorkspaceTests(unittest.TestCase):
         self.assertEqual(arrival.json()["employee_id"], str(employee.id))
         self.assertIsNone(arrival.json()["clock_out_time"])
 
+    @patch("app.services.attendance.datetime")
+    def test_hr_and_front_desk_can_record_earlier_arrivals_with_session_audits(self, clock):
+        employee = self.new(Employee, name="Staff", email=self.member.email)
+        front_desk = self.new(Profile, email="front.desk@example.org", role="front_desk")
+        self.db.commit()
+        clock.now.return_value = self.when.replace(hour=14)
+        path = "/attendance/employees/clock-in"
+        body = {"employee_id": str(employee.id), "reason": "  Arrival confirmed by reception  ",
+                "clock_in_time": "2026-11-23T09:15:00+01:00"}
+        result = self.client.post(path, headers=self.headers(self.hr), json=body)
+        self.assertEqual(result.status_code, 201, result.text)
+        record = result.json()
+        self.assertEqual(record["status"], "present")
+        self.assertEqual(record["clock_in_time"], "2026-11-23T08:15:00")
+        session, = record["sessions"]
+        self.assertEqual(session["clock_in_time"], record["clock_in_time"])
+        self.assertEqual(session["verification_source"], "hr_assisted")
+        self.assertFalse(session["location_verified"])
+        self.assertEqual(session["clocked_in_by"], self.hr.email)
+        self.assertEqual(session["clock_in_reason"], body["reason"].strip())
+        self.assertTrue(session["created_at"])
+        self.assertNotEqual(session["created_at"], session["clock_in_time"])
+        front_desk_headers = self.headers(front_desk)
+        self.assertEqual(self.client.post(path, headers=front_desk_headers, json=body).status_code, 409)
+
+        # SQLite reads UTC timestamps back without an offset.
+        clock.now.return_value = self.when.replace(hour=15, tzinfo=None)
+        departure = self.client.post("/attendance/my/clock-out", headers=self.headers(self.member))
+        self.assertEqual(departure.status_code, 200, departure.text)
+        self.assertEqual(departure.json()["total_hours"], 6.75)
+
+        clock.now.return_value = self.when.replace(hour=17)
+        body["clock_in_time"] = "2026-11-23T14:59:00Z"
+        self.assertEqual(self.client.post(path, headers=front_desk_headers, json=body).status_code, 409)
+        body["clock_in_time"] = "2026-11-23T15:30:00Z"
+        body["reason"] = "  Phone battery died  "
+        second = self.client.post(path, headers=front_desk_headers, json=body)
+        self.assertEqual(second.status_code, 201, second.text)
+        self.assertEqual(second.json()["clock_in_time"], record["clock_in_time"])
+        self.assertEqual(second.json()["status"], "present")
+        sessions = sorted(second.json()["sessions"], key=lambda item: item["clock_in_time"])
+        self.assertEqual(len(sessions), 2)
+        first_visit, second_visit = sessions
+        self.assertEqual(first_visit["id"], session["id"])
+        self.assertEqual(first_visit["clocked_in_by"], self.hr.email)
+        self.assertEqual(first_visit["clock_in_reason"], session["clock_in_reason"])
+        self.assertEqual(second_visit["clock_in_time"], "2026-11-23T15:30:00")
+        self.assertEqual(second_visit["verification_source"], "front_desk_assisted")
+        self.assertFalse(second_visit["location_verified"])
+        self.assertEqual(second_visit["clocked_in_by"], front_desk.email)
+        self.assertEqual(second_visit["clock_in_reason"], "Phone battery died")
+
+    @patch("app.services.attendance.datetime")
+    def test_assisted_clock_in_requires_an_eligible_role_a_reason_and_a_valid_time_today(self, clock):
+        employee = self.new(Employee, name="Staff")
+        front_desk = self.new(Profile, email="front.desk@example.org", role="front_desk")
+        self.db.commit()
+        clock.now.return_value = self.when.replace(hour=14)
+        path = "/attendance/employees/clock-in"
+        body = {"employee_id": str(employee.id), "reason": "Phone issue"}
+        for profile in (self.member, self.admin):
+            result = self.client.post(path, headers=self.headers(profile), json={**body, "clock_in_time": self.when.isoformat()})
+            self.assertEqual(result.status_code, 403)
+        for profile in (self.hr, front_desk):
+            headers = self.headers(profile)
+            for invalid in ("2026-11-23T14:01:00Z", "2026-11-22T08:00:00Z", "2026-11-23T08:00:00", "invalid"):
+                with self.subTest(role=profile.role, time=invalid):
+                    result = self.client.post(path, headers=headers, json={**body, "clock_in_time": invalid})
+                    self.assertEqual(result.status_code, 422, result.text)
+            for invalid_body in ({"employee_id": str(employee.id)}, {**body, "reason": "  "}):
+                self.assertEqual(self.client.post(path, headers=headers, json=invalid_body).status_code, 422)
+        self.assertFalse(employee.attendance)
+        result = self.client.post(path, headers=self.headers(front_desk), json=body)
+        self.assertEqual(result.status_code, 201, result.text)
+        self.assertEqual(result.json()["clock_in_time"], "2026-11-23T14:00:00")
+        self.assertEqual(result.json()["status"], "late")
+
+    @patch("app.services.attendance.datetime")
+    def test_staff_clock_in_ignores_custom_arrival_times(self, clock):
+        clock.now.return_value = self.when.replace(hour=14)
+        employee = self.new(Employee, name="Staff", email=self.member.email)
+        self.db.commit()
+        mobile = {"Authorization": "Bearer " + create_access_token(str(employee.id), TYPE_EMPLOYEE)}
+        for endpoint, headers in [("/attendance/my/clock-in", self.headers(self.member)), ("/attendance/clock-in", mobile)]:
+            now = clock.now.return_value
+            response = self.client.post(endpoint, headers=headers, json={"clock_in_time": now.replace(hour=8).isoformat()})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["clock_in_time"], now.replace(tzinfo=None).isoformat())
+            self.assertEqual(response.json()["status"], "late")
+            clock.now.return_value += timedelta(days=1)
+
     def test_staff_can_clock_in_on_office_and_home_days_then_save_a_location_note(self):
         employee = self.new(
             Employee, name="Pilot staff", email=self.member.email, agency=self.hq,

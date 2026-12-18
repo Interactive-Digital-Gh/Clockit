@@ -20,6 +20,7 @@ from ..database import get_db
 from ..deps import Principal, get_current_admin, get_current_employee, get_principal, require_roles
 from ..models import (
     ADMIN_ROLES,
+    ROLE_FRONT_DESK,
     ROLE_HR,
     VIEW_ALL_ROLES,
     AttendanceQr,
@@ -365,20 +366,24 @@ def save_work_location_note(
 def clock_in_employee(
     body: EmployeeClockInRequest,
     db: Session = Depends(get_db),
-    hr: Profile = Depends(require_roles(ROLE_HR)),
+    actor: Profile = Depends(require_roles(ROLE_HR, ROLE_FRONT_DESK)),
 ):
+    source = "front_desk_assisted" if actor.role == ROLE_FRONT_DESK else "hr_assisted"
     try:
         return svc.clock_in(
             db,
             body.employee_id,
-            verification_method="hr_assisted",
-            verification_source="hr_assisted",
-            clocked_in_by=hr.email,
+            verification_method=source,
+            verification_source=source,
+            clocked_in_by=actor.email,
             clock_in_reason=body.reason,
+            clock_in_time=body.clock_in_time,
         )
     except svc.ClockInEmployeeUnavailable as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
-    except svc.AlreadyClockedIn as exc:
+    except svc.InvalidClockInTime as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    except svc.ClockInConflict as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
 

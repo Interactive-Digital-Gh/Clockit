@@ -25,7 +25,11 @@ class ClockInEmployeeUnavailable(ValueError):
     pass
 
 
-class AlreadyClockedIn(ValueError):
+class ClockInConflict(ValueError):
+    pass
+
+
+class InvalidClockInTime(ValueError):
     pass
 
 
@@ -123,11 +127,12 @@ def clock_in(
     verification_method: str = "manual",
     clocked_in_by: str | None = None,
     clock_in_reason: str | None = None,
+    clock_in_time: datetime | None = None,
 ) -> AttendanceRecord:
     """Open a session on today's record, creating the record on the first visit.
 
-    Self clock-ins return any existing open session. Assisted clock-ins report
-    a conflict so HR knows their submission did not create a session.
+    Self clock-ins return any existing open session. Assisted clock-ins raise
+    a conflict when the employee already has an open session.
     """
     # Serialize first clock-ins too, when there is no attendance row to lock.
     employee = db.get(Employee, employee_id, populate_existing=True, with_for_update={"key_share": True})
@@ -137,15 +142,33 @@ def clock_in(
 
     now = datetime.now(timezone.utc)
     day = now.date()
+    arrival = now
+    if clock_in_time is not None:
+        if not assisted or clock_in_time.utcoffset() is None:
+            raise InvalidClockInTime("A reported arrival time requires an assisted clock-in and a time zone.")
+        arrival = clock_in_time.astimezone(timezone.utc)
+        if arrival.date() != day:
+            raise InvalidClockInTime("Choose a clock-in time for today in Ghana (GMT).")
+        if arrival > now:
+            raise InvalidClockInTime("The clock-in time cannot be in the future.")
+
     record = get_today_record(db, employee_id, day=day, for_update=True)
     if record is not None and get_open_session(db, record.id) is not None:
         if assisted:
-            raise AlreadyClockedIn("This employee is already clocked in.")
+            raise ClockInConflict("This employee is already clocked in.")
         return record
+    # An open-ended session cannot start inside a gap between two visits.
+    # The locked daily summary holds the latest clock-out in UTC.
+    if record is not None and clock_in_time is not None:
+        last_out = record.clock_out_time
+        if last_out is not None and last_out.tzinfo is None:
+            last_out = last_out.replace(tzinfo=timezone.utc)
+        if last_out is None or arrival < last_out:
+            raise ClockInConflict("Choose a time at or after the employee’s last clock-out today.")
 
     note_required = not location_verified and employee.work_mode_on(day) == "office"
     clock_in_details = dict(
-        clock_in_time=now,
+        clock_in_time=arrival,
         verification_method=verification_method,
         location_verified=location_verified,
         verification_source=verification_source,
@@ -158,7 +181,7 @@ def clock_in(
         record = AttendanceRecord(
             employee_id=employee_id,
             date=day,
-            status="late" if is_late(now) else "present",
+            status="late" if is_late(arrival) else "present",
             work_location_note_required=note_required,
             **clock_in_details,
         )

@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, computed_field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, computed_field, field_validator, model_validator
 
 Role = Literal["super_admin", "it", "hr", "front_desk", "employee"]
 
@@ -210,6 +210,9 @@ class ClockInRequest(BaseModel):
 class EmployeeClockInRequest(BaseModel):
     employee_id: uuid.UUID
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    clock_in_time: AwareDatetime | None = Field(
+        default=None, description="Reported arrival today in Ghana (GMT). Omit to use server time."
+    )
 
 
 class LateReasonUpdate(BaseModel):
@@ -222,6 +225,7 @@ class WorkLocationNoteUpdate(BaseModel):
 
 class AttendanceSessionOut(ORMModel):
     id: uuid.UUID
+    created_at: datetime | None = None
     clock_in_time: datetime
     clock_out_time: datetime | None = None
     verification_method: str
