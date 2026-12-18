@@ -66,22 +66,35 @@ export function EmployeeClockInDialog({ employees, selectedId, onClockIn }: {
   const [open, setOpen] = useState(false)
   const [employeeId, setEmployeeId] = useState<string | null>(null)
   const [query, setQuery] = useState("")
+  const [arrival, setArrival] = useState<{ day: string; time: string } | null>(null)
   const [reason, setReason] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState("")
   const roster = useMemo(() => activeRoster(employees), [employees])
   const employee = roster.find((person) => person.id === employeeId) ?? null
   const details = employee && employeeDetails(employee)
-  const canSubmit = !!employee && !!reason.trim() && !submitting
+  const canSubmit = !!employee && !!reason.trim() && (!arrival || !!arrival.time) && !submitting
+
+  function chooseTime(earlier: boolean) {
+    // Keep the Ghana date with the entry so an open dialog can't silently
+    // move an arrival to the next day at midnight.
+    setArrival(earlier ? { day: new Date().toISOString().slice(0, 10), time: "" } : null)
+    setError("")
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!canSubmit || !employee) return
+    const clockInTime = arrival ? `${arrival.day}T${arrival.time}:00Z` : undefined
+    if (clockInTime && Date.parse(clockInTime) > Date.now()) {
+      setError("The clock-in time cannot be in the future. Use Ghana time (GMT).")
+      return
+    }
     setSubmitting(true)
     setError("")
     try {
-      await api.clockInEmployee(employee.id, reason.trim())
-      toast.success(`${employee.name} is clocked in.`)
+      await api.clockInEmployee(employee.id, reason.trim(), clockInTime)
+      toast.success(arrival ? `${employee.name} clocked in at ${arrival.time} GMT.` : `${employee.name} is clocked in.`)
       setOpen(false)
       onClockIn(employee.id)
     } catch (error) {
@@ -98,6 +111,7 @@ export function EmployeeClockInDialog({ employees, selectedId, onClockIn }: {
         const selected = roster.find((person) => person.id === selectedId)
         setEmployeeId(selected?.id ?? null)
         setQuery(selected?.name ?? "")
+        setArrival(null)
         setReason("")
         setError("")
       }
@@ -117,7 +131,7 @@ export function EmployeeClockInDialog({ employees, selectedId, onClockIn }: {
           </span>
           <div className="grid gap-1">
             <DialogTitle className="text-lg font-semibold">Clock in employee</DialogTitle>
-            <DialogDescription>Clockit saves the current time and your reason.</DialogDescription>
+            <DialogDescription>Record when the employee arrived today.</DialogDescription>
           </div>
         </DialogHeader>
         <form onSubmit={submit} className="grid min-w-0 gap-5">
@@ -182,6 +196,47 @@ export function EmployeeClockInDialog({ employees, selectedId, onClockIn }: {
             </Combobox.Root>
             {details && <p id={`${fieldId}-details`} className="text-xs text-muted-foreground wrap-anywhere">{details}</p>}
           </div>
+          <fieldset disabled={submitting} className="min-w-0">
+            <legend className="mb-2 text-sm leading-none font-medium">Clock-in time</legend>
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+              {[false, true].map((earlier) => (
+                <label key={String(earlier)} className="cursor-pointer">
+                  <input
+                    type="radio"
+                    name="clock-in-mode"
+                    className="peer sr-only"
+                    checked={earlier === !!arrival}
+                    onChange={() => chooseTime(earlier)}
+                  />
+                  <span className="block rounded-md py-2 text-center text-sm font-medium text-muted-foreground peer-checked:bg-card peer-checked:text-primary peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+                    {earlier ? "Earlier today" : "Now"}
+                  </span>
+                </label>
+              ))}
+            </div>
+            {arrival && (
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <Label htmlFor={`${fieldId}-time`} className="block leading-5">
+                  Arrival time
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    {new Date(arrival.day).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} · Ghana (GMT)
+                  </span>
+                </Label>
+                <input
+                  id={`${fieldId}-time`}
+                  type="time"
+                  step={60}
+                  required
+                  className={`${fieldClassName} h-11 min-w-0 max-w-40 px-3 tabular-nums outline-none max-[360px]:max-w-32 max-[360px]:px-2`}
+                  value={arrival.time}
+                  onChange={(event) => {
+                    setArrival({ ...arrival, time: event.target.value })
+                    setError("")
+                  }}
+                />
+              </div>
+            )}
+          </fieldset>
           <div className="grid gap-2">
             <div className="flex items-center justify-between">
               <Label htmlFor={`${fieldId}-reason`} className="gap-1">
@@ -192,7 +247,7 @@ export function EmployeeClockInDialog({ employees, selectedId, onClockIn }: {
             <textarea
               id={`${fieldId}-reason`}
               className={`${fieldClassName} min-h-24 resize-y px-3 py-2.5 outline-none placeholder:text-muted-foreground`}
-              placeholder="Why couldn’t the employee clock in?"
+              placeholder={arrival ? "Explain the missed clock-in and how you verified the arrival time." : "Why couldn’t the employee clock in?"}
               rows={3}
               maxLength={REASON_LIMIT}
               value={reason}
@@ -202,11 +257,11 @@ export function EmployeeClockInDialog({ employees, selectedId, onClockIn }: {
             />
           </div>
           {error && <p role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-sm text-danger-text">{error}</p>}
-          <DialogFooter className="-mx-5 -mb-5 flex-row justify-end px-5 sm:-mx-6 sm:-mb-6 sm:px-6">
+          <DialogFooter className="-mx-5 -mb-5 flex-row justify-end px-5 max-[360px]:[&_button]:px-3 sm:-mx-6 sm:-mb-6 sm:px-6">
             <DialogClose render={<Button type="button" variant="outline" disabled={submitting} />}>Cancel</DialogClose>
             <Button type="submit" disabled={!canSubmit}>
               {submitting ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <LogIn aria-hidden="true" />}
-              {submitting ? "Clocking in…" : "Clock in"}
+              {submitting ? "Clocking in…" : arrival?.time ? `Clock in at ${arrival.time}` : "Clock in"}
             </Button>
           </DialogFooter>
         </form>

@@ -99,10 +99,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
   myClockOut: () => apiFetch<AttendanceRecord>("/attendance/my/clock-out", { method: "POST" }),
-  clockInEmployee: (employeeId: string, reason: string) =>
+  clockInEmployee: (employeeId: string, reason: string, clockInTime?: string) =>
     apiFetch<AttendanceRecord>("/attendance/employees/clock-in", {
       method: "POST",
-      body: JSON.stringify({ employee_id: employeeId, reason }),
+      body: JSON.stringify({ employee_id: employeeId, reason, clock_in_time: clockInTime }),
     }),
   saveMyLateReason: (recordId: string, reason: string) =>
     apiFetch<void>(`/attendance/my/${recordId}/late-reason`, {

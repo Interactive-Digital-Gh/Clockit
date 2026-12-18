@@ -62,11 +62,12 @@ const FILTERS: { key: Filter; label: string; match: (role: Role) => boolean }[] 
   { key: "employee", label: "Staff", match: (role) => role === "employee" },
 ]
 
-// What each role can open in this dashboard. Mirrors the sidebar and page guards.
+// Dashboard access and permissions for each role.
 const ACCESS_COLUMNS = ["Front desk", "HR", "IT"] as const
 const ACCESS_ROWS: { area: string; access: [boolean, boolean, boolean] }[] = [
   { area: "My day and my attendance", access: [true, true, true] },
   { area: "Team attendance", access: [true, true, true] },
+  { area: "Clock in employees", access: [true, true, false] },
   { area: "Employee work schedules", access: [false, true, true] },
   { area: "Work planning and handovers", access: [false, true, false] },
   { area: "Attendance reports", access: [true, true, true] },

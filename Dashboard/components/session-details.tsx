@@ -4,6 +4,11 @@ import { Badge } from "@/components/ui/badge"
 import { formatTime, formatHours, cn } from "@/lib/utils"
 import type { AttendanceSession } from "@/lib/types"
 
+export const ASSISTED_CLOCK_IN_ROLE: Partial<Record<string, string>> = {
+  hr_assisted: "HR",
+  front_desk_assisted: "Front desk",
+}
+
 // Shared with the top-level day-summary location badge — one source of truth
 // for the tooltip copy per verification source.
 export const LOCATION_TITLE: Record<string, string> = {
@@ -13,6 +18,7 @@ export const LOCATION_TITLE: Record<string, string> = {
   office_subnet: "Verified — device reported an office WiFi subnet",
   off_site: "Remote — clocked in off the office network",
   hr_assisted: "Clocked in by HR. Location unverified.",
+  front_desk_assisted: "Clocked in by the front desk. Location unverified.",
 }
 
 export function LocationBadge({
@@ -23,6 +29,7 @@ export function LocationBadge({
   verificationSource?: string
 }) {
   const source = verificationSource ?? "off_site"
+  const assistedBy = ASSISTED_CLOCK_IN_ROLE[source]
   return (
     <Badge
       variant="outline"
@@ -33,7 +40,7 @@ export function LocationBadge({
           : "bg-amber-50 text-amber-700 border-amber-200"
       )}
     >
-      {source === "hr_assisted" ? "HR-assisted" : locationVerified ? "On-site" : "Remote"}
+      {assistedBy ? `${assistedBy}-assisted` : locationVerified ? "On-site" : "Remote"}
     </Badge>
   )
 }

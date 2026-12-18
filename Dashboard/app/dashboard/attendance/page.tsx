@@ -23,7 +23,7 @@ import {
 import { ExportMenu } from "@/components/export-menu"
 import { EmployeeClockInDialog } from "@/components/employee-clock-in-dialog"
 import { PublicHolidaysDialog } from "@/components/public-holidays-dialog"
-import { LOCATION_TITLE } from "@/components/session-details"
+import { ASSISTED_CLOCK_IN_ROLE, LOCATION_TITLE } from "@/components/session-details"
 import { RequireRole } from "@/components/require-role"
 import { useAttendanceRange, useEmployees } from "@/hooks/use-attendance"
 import {
@@ -49,6 +49,7 @@ import { EMPTY_PUBLIC_HOLIDAYS } from "@/lib/report-locations"
 import { VIEW_ALL_ROLES, type AttendanceRecord, type PublicHolidays } from "@/lib/types"
 
 const PAGE_SIZE = 8
+const ghanaTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Accra", hour: "2-digit", minute: "2-digit" })
 
 type Filter = "everyone" | "late" | "absent"
 
@@ -57,7 +58,10 @@ export default function AttendancePage() {
     <RequireRole allowed={VIEW_ALL_ROLES}>
       {(profile) => (
         <Suspense>
-          <AttendancePageContent holidays={profile.public_holidays ?? EMPTY_PUBLIC_HOLIDAYS} canClockInEmployees={profile.role === "hr"} />
+          <AttendancePageContent
+            holidays={profile.public_holidays ?? EMPTY_PUBLIC_HOLIDAYS}
+            canClockInEmployees={profile.role === "hr" || profile.role === "front_desk"}
+          />
         </Suspense>
       )}
     </RequireRole>
@@ -496,8 +500,8 @@ function PersonPanel({ row, week, now, weekendRecords, onClose }: {
         {days.map(({ date, entry }) => {
           const isToday = dateKey(date) === todayKey
           const record = typeof entry === "string" ? null : entry
-          const assisted = record?.verification_source === "hr_assisted"
-          const location = assisted ? " · HR-assisted" : record?.location_verified === false ? " · Remote" : ""
+          const assistedBy = ASSISTED_CLOCK_IN_ROLE[record?.verification_source ?? "off_site"]
+          const location = assistedBy ? ` · ${assistedBy}-assisted` : record?.location_verified === false ? " · Remote" : ""
           return (
             <li key={date.toISOString()} className="border-b border-line pt-4 pb-3.5">
               <div className="flex items-baseline justify-between gap-3">
@@ -523,7 +527,10 @@ function PersonPanel({ row, week, now, weekendRecords, onClose }: {
               {record?.sessions?.filter((session) => session.clocked_in_by).map((session) => (
                 <div key={session.id} className="mt-2 text-sm text-ink-secondary">
                   <p className="wrap-anywhere">
-                    <span className="font-medium text-ink">HR clock-in at {clockOf(session.clock_in_time)}</span> · {session.clocked_in_by}
+                    <span className="font-medium text-ink">
+                      {ASSISTED_CLOCK_IN_ROLE[session.verification_source] ?? "Assisted"} clock-in at {ghanaTime.format(new Date(session.clock_in_time))} GMT
+                    </span>
+                    {session.created_at && ` · Entered at ${ghanaTime.format(new Date(session.created_at))} GMT`} · {session.clocked_in_by}
                   </p>
                   <p className="whitespace-pre-wrap wrap-anywhere">{session.clock_in_reason}</p>
                 </div>

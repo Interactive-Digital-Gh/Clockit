@@ -45,11 +45,12 @@ export interface Employee {
 
 export interface AttendanceSession {
   id: string
+  created_at?: string | null
   clock_in_time: string
   clock_out_time: string | null
   verification_method: string
   location_verified: boolean
-  verification_source: "office_qr" | "office_ip" | "office_gps" | "office_subnet" | "off_site" | "hr_assisted"
+  verification_source: "office_qr" | "office_ip" | "office_gps" | "office_subnet" | "off_site" | "hr_assisted" | "front_desk_assisted"
   clocked_in_by?: string | null
   clock_in_reason?: string | null
   clock_in_public_ip: string | null
