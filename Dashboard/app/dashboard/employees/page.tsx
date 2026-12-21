@@ -14,6 +14,7 @@ import { AgencyPill } from "@/components/agency-pill"
 import { EmployeeDetailsDialog } from "@/components/employee-details-dialog"
 import { EmployeeSchedule } from "@/components/employee-schedule"
 import { RequireRole } from "@/components/require-role"
+import { TemporaryStaffInviteDialog } from "@/components/temporary-staff-invite-dialog"
 import { useAttendanceRange } from "@/hooks/use-attendance"
 import { api, ApiError } from "@/lib/api"
 import { EMPTY_PUBLIC_HOLIDAYS } from "@/lib/report-locations"
@@ -159,6 +160,11 @@ function EmployeesPageContent({ canSetPasswords, holidays }: { canSetPasswords: 
     setPage(1)
   }
 
+  function onTemporaryStaffCreated(employee: Employee) {
+    setEmployees((current) => [...current, employee].sort((a, b) => a.name.localeCompare(b.name)))
+    setManagingId(employee.id)
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
@@ -185,6 +191,7 @@ function EmployeesPageContent({ canSetPasswords, holidays }: { canSetPasswords: 
           }}
           containerClassName="w-full flex-none sm:w-[280px]"
         />
+        <TemporaryStaffInviteDialog agencies={agencies} onCreated={onTemporaryStaffCreated} />
       </PageHeader>
 
       <SectionCard>
@@ -241,7 +248,7 @@ function EmployeesPageContent({ canSetPasswords, holidays }: { canSetPasswords: 
                     <td className={employee.agency ? "text-ink" : "text-warning-text"}>
                       {employee.agency?.name ?? "No agency"}
                     </td>
-                    <td className="text-ink">{employee.job_title ?? "—"}</td>
+                    <td className="text-ink">{employee.job_title ?? (employee.temporary_account_status ? employee.employment_type : null) ?? "—"}</td>
                     <td>
                       <TonePill tone={status.tone} className="tabular-nums">
                         {status.label}

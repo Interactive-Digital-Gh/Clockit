@@ -17,6 +17,7 @@ import { Calendar, Check, Clock, Loader2, LogIn, LogOut, Timer, type LucideIcon 
 
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { LateReason } from "@/components/late-reason"
+import { TemporaryPasswordDialog } from "@/components/temporary-password-dialog"
 import { WorkLocationNote } from "@/components/work-location-note"
 import { recordedLocation } from "@/lib/report-locations"
 import { PageHeader } from "@/components/ui/page-header"
@@ -105,6 +106,7 @@ export default function MyAttendancePage() {
         title="My attendance"
         description={`Your own clock-ins${firstName ? `, ${firstName}` : ""}. Everyone in Clockit sees this page.`}
       >
+        {profile?.is_temporary_staff && <TemporaryPasswordDialog />}
         {profile && (
           <button
             type="button"

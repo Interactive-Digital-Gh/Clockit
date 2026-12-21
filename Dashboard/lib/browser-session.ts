@@ -52,6 +52,10 @@ export async function signOut() {
   cached = null
 }
 
+export async function setupTemporaryStaff(email: string, temporary_password: string, new_password: string) {
+  await sessionRequest("setup", { email, temporary_password, new_password })
+}
+
 function expireSession(session: string | null, legacy: string | null): never {
   if (typeof window !== "undefined" && cookie(SESSION_COOKIE) === session && cookie(LEGACY_TOKEN_COOKIE) === legacy) {
     document.cookie = SESSION_COOKIE + "=; Path=/; Max-Age=0; SameSite=Lax"

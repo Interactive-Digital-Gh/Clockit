@@ -7,9 +7,9 @@ import { loginDestination } from "@/lib/session"
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string }>
+  searchParams: Promise<{ next?: string; method?: string }>
 }) {
-  const { next } = await searchParams
+  const { next, method } = await searchParams
   const redirectTo = loginDestination(next)
   // Phones get the single column; from lg up the blue panel sits beside the form.
   return (
@@ -19,6 +19,7 @@ export default async function LoginPage({
         <ClockitLogo className="lg:hidden" />
         <LoginForm
           redirectTo={redirectTo}
+          openPasswordSignIn={method === "password"}
           className="mt-[46px] flex-1 lg:mt-0 lg:flex-none"
         />
       </div>

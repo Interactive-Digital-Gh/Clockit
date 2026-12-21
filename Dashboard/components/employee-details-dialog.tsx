@@ -2,6 +2,8 @@
 
 import { format, parseISO } from "date-fns"
 import { Building2, CalendarDays, Loader2, Mail, Pencil, X } from "lucide-react"
+import { useState } from "react"
+import { toast } from "sonner"
 
 import { workLabels } from "@/components/schedule-editor"
 import { SetPasswordButton } from "@/components/set-password-button"
@@ -9,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { InitialsAvatar, TonePill } from "@/components/ui/section-card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { api } from "@/lib/api"
+import { api, ApiError } from "@/lib/api"
 import type { Agency, Employee } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -25,12 +27,28 @@ interface Props {
 }
 
 export function EmployeeDetailsDialog({ employee, agencies, savingAgency, canSetPasswords, onAgencyChange, onEditSchedule }: Props) {
+  const [sending, setSending] = useState(false)
   const schedule = employee.work_schedule
   const hasDates = Object.values(employee.assignments ?? {}).some(Boolean)
   const scheduleType = schedule
     ? schedule.pattern === "monthly" ? "Monthly" : schedule.weeks.length === 1 ? "Weekly" : `Every ${schedule.weeks.length} weeks`
     : hasDates ? "Specific dates" : "Not set"
   const identity = [employee.job_title, employee.emp_id].filter(Boolean).join(" · ")
+  const accountStatus = employee.temporary_account_status
+  const accountLabel = accountStatus && { pending: "Awaiting setup", active: "Active", expired: "Expired", disabled: "Disabled" }[accountStatus]
+
+  async function resendInvitation() {
+    setSending(true)
+    try {
+      const result = await api.resendTemporaryStaffInvitation(employee.id)
+      if (result.invitation_sent) toast.success("New invitation sent. The previous invitation has expired.")
+      else toast.error("The invitation email could not be sent. Try again.")
+    } catch (cause) {
+      toast.error(cause instanceof ApiError ? cause.message : "Could not resend the invitation.")
+    } finally {
+      setSending(false)
+    }
+  }
 
   return (
     <DialogContent showCloseButton={false} className="block max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain rounded-[28px] bg-card p-0 text-ink shadow-2xl ring-line transition-none sm:max-w-[500px]">
@@ -108,7 +126,22 @@ export function EmployeeDetailsDialog({ employee, agencies, savingAgency, canSet
           </Button>
         </section>
 
-        {canSetPasswords && (
+        {accountStatus && employee.temporary_access_ends_on && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+            <div>
+              <p className="text-sm font-semibold">Temporary account · {accountLabel}</p>
+              <p className="mt-1 text-sm text-ink-secondary">
+                {employee.employment_type} · Last day of access {format(parseISO(employee.temporary_access_ends_on), "d MMM yyyy")}
+              </p>
+            </div>
+            {accountStatus === "pending" && (
+              <Button variant="outline" disabled={sending} onClick={resendInvitation}>
+                {sending ? "Sending…" : "Resend invitation"}
+              </Button>
+            )}
+          </div>
+        )}
+        {canSetPasswords && !accountStatus && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
             <span className="text-sm font-medium">Mobile password</span>
             {employee.email && employee.is_active ? (

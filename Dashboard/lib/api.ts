@@ -61,6 +61,19 @@ export interface AttendanceQuery {
   limit?: number
 }
 
+export interface TemporaryStaffDetails {
+  name: string
+  email: string
+  agency_id: string
+  employment_type: "Intern" | "National Service"
+  access_ends_on: string
+}
+
+interface TemporaryStaffInvitation {
+  employee: Employee
+  invitation_sent: boolean
+}
+
 // --- API -----------------------------------------------------------------
 export const api = {
   instrumentationInsights: (period: InstrumentationPeriod, question: string, signal?: AbortSignal) =>
@@ -76,6 +89,11 @@ export const api = {
   /** Exchange a Google ID token (from Google Identity Services) for our JWT. */
   googleLogin: (idToken: string) => signIn("google", { id_token: idToken }),
   passwordLogin: (email: string, password: string) => signIn("password", { email, password }),
+  changeTemporaryPassword: (current_password: string, new_password: string) =>
+    apiFetch<void>("/auth/temporary/password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    }),
   setProfilePassword: (id: string, password: string) =>
     apiFetch<undefined>(`/profiles/${id}/password`, {
       method: "PATCH",
@@ -167,6 +185,12 @@ export const api = {
       body: JSON.stringify(body),
     }),
   employees: () => apiFetch<Employee[]>("/employees"),
+  createTemporaryStaff: (details: TemporaryStaffDetails) =>
+    apiFetch<TemporaryStaffInvitation>("/employees/temporary", {
+      method: "POST", body: JSON.stringify(details),
+    }),
+  resendTemporaryStaffInvitation: (id: string) =>
+    apiFetch<TemporaryStaffInvitation>(`/employees/${id}/temporary-invitation`, { method: "POST" }),
   setEmployeePassword: (id: string, password: string) =>
     apiFetch<void>(`/employees/${id}/password`, {
       method: "PATCH",

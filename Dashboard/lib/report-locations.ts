@@ -15,6 +15,11 @@ export function plannedMode(schedule: WorkSchedule | null | undefined, date: str
 }
 type WorkPlan = Pick<Employee, "work_schedule" | "assignments"> & Pick<PersonalSchedule, "public_holidays">
 
+export function isWithinPlacement(employee: Pick<Employee, "date_join" | "temporary_access_ends_on">, date: string) {
+  if (!employee.temporary_access_ends_on) return true
+  return (!employee.date_join || date >= employee.date_join) && date <= employee.temporary_access_ends_on
+}
+
 export function effectiveMode(plan: WorkPlan | null | undefined, date: string, holidays = plan?.public_holidays) {
   return plan?.assignments?.[date] ?? (holidays?.[date] ? "off" : plannedMode(plan?.work_schedule, date))
 }
@@ -36,7 +41,7 @@ export function prepareReportRows(records: AttendanceRecord[], employees?: Emplo
     while (day <= range.end || day.toDateString() === range.end.toDateString()) {
       const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`
       for (const employee of employees.filter((e) => e.is_active !== false)) {
-        if (!present.has(`${employee.id}:${date}`)) rows.push({ id: `schedule:${employee.id}:${date}`, employee_id: employee.id, employee, date, clock_in_time: "", clock_out_time: null, status: "No clock-in", total_hours: null, missing: true })
+        if (isWithinPlacement(employee, date) && !present.has(`${employee.id}:${date}`)) rows.push({ id: `schedule:${employee.id}:${date}`, employee_id: employee.id, employee, date, clock_in_time: "", clock_out_time: null, status: "No clock-in", total_hours: null, missing: true })
       }
       day.setDate(day.getDate() + 1)
     }

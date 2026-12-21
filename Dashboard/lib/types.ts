@@ -38,6 +38,10 @@ export interface Employee {
   email: string | null
   emp_id: string | null
   job_title: string | null
+  employment_type?: string | null
+  date_join?: string | null
+  temporary_access_ends_on?: string | null
+  temporary_account_status?: "pending" | "active" | "expired" | "disabled" | null
   agency_id: string | null
   is_active: boolean | null
   agency?: Pick<Agency, "id" | "name"> | null
@@ -96,6 +100,7 @@ export interface AttendanceQrSettings {
 }
 
 export interface Profile {
+  is_temporary_staff?: boolean
   id: string
   email: string
   full_name: string | null

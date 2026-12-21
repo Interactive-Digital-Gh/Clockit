@@ -33,8 +33,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!refresh || !cookies.has(SESSION_COOKIE)) return error(401, "Session expired.")
     path = "/auth/refresh"
     body = JSON.stringify({ refresh_token: refresh })
-  } else if (action === "google" || action === "password") {
-    path = action === "google" ? "/auth/google/admin" : "/auth/login/password"
+  } else if (action === "google" || action === "password" || action === "setup") {
+    const paths = {
+      google: "/auth/google/admin",
+      password: "/auth/login/password",
+      setup: "/auth/temporary/setup",
+    }
+    path = paths[action]
     body = await request.text()
   } else {
     return error(404, "Unknown session action.")
@@ -49,6 +54,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const result = await upstream.json().catch(() => null)
       return error(upstream.status, typeof result?.detail === "string" ? result.detail : "Session request failed.")
     }
+    if (action === "setup") return new NextResponse(null, { status: 204, headers: noStore })
     const tokens = await upstream.json()
     if (typeof tokens.access_token !== "string") return error(502, "Invalid sign-in response.")
     if (action === "refresh") {

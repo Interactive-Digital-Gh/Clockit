@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
+import Link from "next/link"
 import Script from "next/script"
 import { cn } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
@@ -34,6 +35,7 @@ interface LoginFormProps extends React.ComponentPropsWithoutRef<"form"> {
   /** Where to land after a successful sign-in — e.g. a QR scan link (/scan?t=...)
    * that redirected here to authenticate first. Defaults to the dashboard home. */
   redirectTo?: string
+  openPasswordSignIn?: boolean
 }
 
 /** The address inside a Google ID token, to name the account that was turned away. */
@@ -54,10 +56,9 @@ const primaryButton =
   "flex h-14 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-brand text-sm leading-5 font-semibold tracking-[0.1px] text-white shadow-[0_12px_14px_rgba(33,75,146,0.28),inset_0_1px_0_rgba(255,255,255,0.22)] transition-colors outline-none hover:bg-brand-700 focus-visible:ring-3 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-70"
 
 // Sign-in options:
-// - Password: for profiles that had a password set via /dashboard/users →
-//   POST /auth/login/password. Independent of Google.
+// - Password: for provisioned accounts and invited staff who have completed setup.
 // - Google (production path): GIS button → ID token → POST /auth/google/admin.
-export function LoginForm({ className, redirectTo, ...props }: LoginFormProps) {
+export function LoginForm({ className, redirectTo, openPasswordSignIn, ...props }: LoginFormProps) {
   const router = useRouter()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -159,14 +160,14 @@ export function LoginForm({ className, redirectTo, ...props }: LoginFormProps) {
         On Google’s account chooser, select your work account rather than a personal account.
         {redirectTo?.startsWith("/scan") && " After sign-in, you’ll return to clock in."}
       </p>
-      <details className={cn("group mt-7 border-t border-line pt-4", rejected && "hidden")}>
+      <details open={openPasswordSignIn || undefined} className={cn("group mt-7 border-t border-line pt-4", rejected && "hidden")}>
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded text-[13px] font-semibold text-ink-tertiary outline-none focus-visible:ring-3 focus-visible:ring-ring/40 [&::-webkit-details-marker]:hidden">
-          Sign in manually<ChevronDown aria-hidden="true" className="size-4 transition-transform group-open:rotate-180" />
+          Sign in with email and password<ChevronDown aria-hidden="true" className="size-4 transition-transform group-open:rotate-180" />
         </summary>
         <div className="pb-2 pt-3">
-          <p className="text-xs leading-5 text-ink-tertiary">For administrators with a configured Clockit password. Employees should use Google above.</p>
+          <p className="text-xs leading-5 text-ink-tertiary">Use the email address linked to your Clockit password. If you were invited with a personal email, enter that address.</p>
           <div className="mt-5 flex flex-col gap-2">
-            <label htmlFor="email" className={fieldLabel}>Work email</label>
+            <label htmlFor="email" className={fieldLabel}>Email</label>
             <Input id="email" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" value={email} onChange={(event) => setEmail(event.target.value)} className={fieldInput} disabled={isLoading} />
           </div>
           <div className="mt-4 flex flex-col gap-2">
@@ -178,12 +179,13 @@ export function LoginForm({ className, redirectTo, ...props }: LoginFormProps) {
               </button>
             </div>
           </div>
-          <button type="button" className="mt-3 flex min-h-11 cursor-pointer items-center rounded text-[13px] font-semibold text-brand outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40" onClick={() => toast.info("Passwords are reset by an administrator. Ask HR or IT to set a new one for you.")}>Forgot password?</button>
+          <button type="button" className="mt-3 flex min-h-11 cursor-pointer items-center rounded text-[13px] font-semibold text-brand outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40" onClick={() => toast.info("Contact HR or IT for help with your password.")}>Forgot password?</button>
           <button type="submit" className={cn(primaryButton, "mt-3")} disabled={isLoading || !email.trim() || !password}>
             {isLoading ? <><Loader2 aria-hidden="true" className="size-4 animate-spin" />Signing in…</> : "Sign in manually"}
           </button>
         </div>
       </details>
+      <Link href="/login/setup" className="mt-3 inline-flex min-h-11 items-center self-start rounded text-[13px] font-semibold text-brand outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40">Set up an invited account</Link>
       <p className="mt-auto pt-8 text-center text-[11px] leading-5 text-ink-tertiary lg:mt-0">Need help signing in? <span className="font-semibold text-brand">Contact HR or IT.</span></p>
     </form>
   )

@@ -72,6 +72,7 @@ const ACCESS_ROWS: { area: string; access: [boolean, boolean, boolean] }[] = [
   { area: "Work planning and handovers", access: [false, true, false] },
   { area: "Attendance reports", access: [true, true, true] },
   { area: "Employee data", access: [false, true, true] },
+  { area: "Invite temporary staff", access: [false, true, true] },
   { area: "Reset employee passwords", access: [false, false, true] },
   { area: "Announcements", access: [false, true, true] },
   { area: "Agencies", access: [false, true, true] },
@@ -80,6 +81,7 @@ const ACCESS_ROWS: { area: string; access: [boolean, boolean, boolean] }[] = [
 ]
 
 function signInLabel(profile: Profile): string {
+  if (profile.is_temporary_staff) return "Temporary staff password"
   if (profile.has_google && profile.has_password) return "Google or password"
   if (profile.has_google) return "Google"
   if (profile.has_password) return "Password"
@@ -322,7 +324,7 @@ function UsersPageContent() {
                   <Select
                     value={managing.role}
                     onValueChange={(value) => value && handleRoleChange(managing.id, value as Role)}
-                    disabled={managing.id === currentUserId || managing.is_traffic_mailbox}
+                    disabled={managing.id === currentUserId || managing.is_traffic_mailbox || managing.is_temporary_staff}
                   >
                     <SelectTrigger aria-label="Role" className="w-full">
                       <SelectValue>{() => `${ROLE_LABELS[managing.role]} · ${ROLE_SCOPE[managing.role]}`}</SelectValue>
@@ -335,6 +337,11 @@ function UsersPageContent() {
                       ))}
                     </SelectContent>
                   </Select>
+                  {managing.is_temporary_staff && (
+                    <p className="text-[13px] leading-[18px] text-ink-tertiary">
+                      Temporary accounts use Staff access. Manage invitations in Employees.
+                    </p>
+                  )}
                   {managing.is_traffic_mailbox && (
                     <p className="text-[13px] leading-[18px] text-ink-tertiary">
                       This shared mailbox is limited to Staff access.
@@ -351,7 +358,7 @@ function UsersPageContent() {
                     <p className="text-[13px] leading-[18px] font-semibold tracking-[0.1px] text-ink">Sign-in</p>
                     <p className="text-[13px] leading-[18px] text-ink-tertiary">{signInLabel(managing)}</p>
                   </div>
-                  <SetPasswordButton
+                  {!managing.is_temporary_staff && <SetPasswordButton
                     email={managing.email}
                     description={
                       <>
@@ -359,7 +366,7 @@ function UsersPageContent() {
                       </>
                     }
                     onSave={(password) => api.setProfilePassword(managing.id, password)}
-                  />
+                  />}
                 </div>
               </div>
             </>
