@@ -1,11 +1,13 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from fastapi import HTTPException
 
 from app import security
 from app.config import Settings
+from app.models import Profile
 from app.routers.auth import refresh
 from app.schemas import RefreshRequest
 
@@ -13,11 +15,12 @@ from app.schemas import RefreshRequest
 class SessionExpiryTests(unittest.TestCase):
     def refresh_from(self, elapsed):
         signed_in = datetime.now(timezone.utc) - elapsed
+        account = Profile(id=uuid4(), email="staff@example.org", role="employee")
         with patch.object(security, "datetime", wraps=datetime) as clock:
             clock.now.return_value = signed_in
-            token = security.create_refresh_token("test-profile", security.TYPE_ADMIN)
+            token = security.create_refresh_token(str(account.id), security.TYPE_ADMIN)
         db = Mock()
-        db.get.return_value.role = "employee"
+        db.get.return_value = account
         issued = refresh(RefreshRequest(refresh_token=token), db)
         return security.decode_token(issued.access_token), security.decode_refresh_token(token)
 

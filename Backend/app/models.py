@@ -89,6 +89,11 @@ class Employee(Base):
     # not yet claimed on first sign-in.
     google_sub: Mapped[str | None] = mapped_column(String, unique=True)
     password_hash: Mapped[str | None] = mapped_column(String)
+    temporary_access_ends_on: Mapped[date | None] = mapped_column(Date)
+    temporary_password_hash: Mapped[str | None] = mapped_column(String)
+    temporary_setup_hash: Mapped[str | None] = mapped_column(String)
+    temporary_setup_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    temporary_auth_version: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
@@ -98,7 +103,8 @@ class Employee(Base):
             "uq_employees_password_email",
             func.lower(func.trim(email)),
             unique=True,
-            postgresql_where=password_hash.is_not(None),
+            postgresql_where=password_hash.is_not(None) | temporary_access_ends_on.is_not(None),
+            sqlite_where=password_hash.is_not(None) | temporary_access_ends_on.is_not(None),
         ),
     )
 
@@ -110,6 +116,18 @@ class Employee(Base):
         primaryjoin="and_(Employee.id == StaffWorkDay.employee_id, StaffWorkDay.planned_location.is_not(None))",
         viewonly=True,
     )
+
+    @property
+    def temporary_account_status(self) -> str | None:
+        if self.temporary_access_ends_on is None:
+            return None
+        from .services.attendance import today
+
+        if not self.is_active:
+            return "disabled"
+        if self.temporary_access_ends_on < today():
+            return "expired"
+        return "active" if self.temporary_password_hash else "pending"
 
     @property
     def assignments(self) -> dict[date, str]:
@@ -345,6 +363,9 @@ class Profile(Base):
     # Optional password sign-in, independent of Google. Null = password login
     # disabled for this profile (the common case — most profiles are Google-only).
     password_hash: Mapped[str | None] = mapped_column(String)
+    temporary_employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("employees.id", ondelete="CASCADE"), unique=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
@@ -357,10 +378,18 @@ class Profile(Base):
     def has_password(self) -> bool:
         return self.password_hash is not None
 
+    @property
+    def is_temporary_staff(self) -> bool:
+        return self.temporary_employee_id is not None
+
     __table_args__ = (
         CheckConstraint(
             "role in ('super_admin', 'it', 'hr', 'front_desk', 'employee')",
             name="profiles_role_check",
+        ),
+        CheckConstraint(
+            "temporary_employee_id IS NULL OR role = 'employee'",
+            name="profiles_temporary_staff_role_check",
         ),
     )
 

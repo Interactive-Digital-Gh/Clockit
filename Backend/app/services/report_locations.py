@@ -84,6 +84,10 @@ def build_location_rows(employees, records, start, end, *, work_days=None, respe
             if respect_assignment_start and not staff_on_day(employee, day):
                 continue
             record = indexed.get((key, day))
+            end_of_placement = getattr(employee, "temporary_access_ends_on", None)
+            if record is None and end_of_placement is not None:
+                if day > end_of_placement or (employee.date_join is not None and day < employee.date_join):
+                    continue
             work_day = work_days.get((employee.id, day))
             mode, planned = planned_location(employee, day, work_day)
             actual = recorded_location(record)

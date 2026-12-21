@@ -36,6 +36,8 @@ def update_role(
     prof = db.get(Profile, profile_id, with_for_update=True)
     if not prof:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Profile not found")
+    if prof.is_temporary_staff and body.role != ROLE_EMPLOYEE:
+        raise HTTPException(422, "Temporary accounts can only use the Staff role.")
     if prof.email.casefold() == TRAFFIC_EMAIL and body.role != ROLE_EMPLOYEE:
         raise HTTPException(422, "This shared mailbox can only use the Staff role.")
     if prof.role == ROLE_HR and body.role != ROLE_HR:
@@ -60,6 +62,8 @@ def set_password(
     prof = db.get(Profile, profile_id)
     if not prof:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Profile not found")
+    if prof.is_temporary_staff:
+        raise HTTPException(409, "Temporary staff manage their own passwords.")
     prof.password_hash = hash_password(body.password)
     db.commit()
 

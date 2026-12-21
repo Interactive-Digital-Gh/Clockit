@@ -6,6 +6,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from app.config import get_settings
 from app.database import get_db
+from app.models import Profile
 from app.deps import get_principal
 from app.services.telemetry_identity import attach_identity
 from app import telemetry_middleware
@@ -53,7 +54,7 @@ class IdentityTests(unittest.TestCase):
         @app.get('/example')
         def example(principal=Depends(get_principal)):
             return {'ok':True}
-        db=MagicMock();account_id=uuid4();db.get.return_value=SimpleNamespace(id=account_id,email='work@example.test',role='employee')
+        db=MagicMock();account_id=uuid4();db.get.return_value=Profile(id=account_id,email='work@example.test',role='employee')
         app.dependency_overrides[get_db]=lambda:db
         client=TestClient(app)
         with patch.object(telemetry_middleware,'record_api') as record, patch('app.deps.decode_token',return_value={'sub':str(account_id),'type':'admin'}):

@@ -24,7 +24,7 @@ class RefreshRequest(BaseModel):
 
 class PasswordLogin(BaseModel):
     email: EmailStr
-    password: str
+    password: SecretStr
 
 
 class EmployeePasswordLogin(BaseModel):
@@ -194,6 +194,32 @@ class EmployeeOut(ORMModel, EmployeeBase):
     expected_work_mode: WorkMode | None = None
     id: uuid.UUID
     agency: AgencyRef | None = None
+    temporary_access_ends_on: date | None = None
+    temporary_account_status: Literal["pending", "active", "expired", "disabled"] | None = None
+
+
+class TemporaryStaffCreate(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    email: EmailStr
+    agency_id: uuid.UUID
+    employment_type: Literal["Intern", "National Service"]
+    access_ends_on: date
+
+
+class TemporaryStaffInvitation(BaseModel):
+    employee: EmployeeOut
+    invitation_sent: bool
+
+
+class TemporaryStaffSetup(BaseModel):
+    email: EmailStr
+    temporary_password: SecretStr
+    new_password: SecretStr
+
+
+class TemporaryStaffPasswordChange(BaseModel):
+    current_password: SecretStr
+    new_password: SecretStr
 
 
 # --- Attendance -------------------------------------------------------------
@@ -281,6 +307,7 @@ class ProfileOut(ORMModel):
     created_at: datetime | None = None
     has_google: bool
     has_password: bool
+    is_temporary_staff: bool = False
 
     @computed_field
     @property

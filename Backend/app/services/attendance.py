@@ -75,6 +75,8 @@ def get_or_create_employee_for_profile(db: Session, profile: Profile) -> Employe
     order as the read-only /attendance/my lookup), self-registering one if
     this is the profile's first time clocking in — mirrors _login_employee's
     self-registration in routers/auth.py."""
+    if profile.temporary_employee_id is not None:
+        return db.get(Employee, profile.temporary_employee_id)
     emp = None
     if profile.google_sub:
         emp = db.scalar(select(Employee).where(Employee.google_sub == profile.google_sub))

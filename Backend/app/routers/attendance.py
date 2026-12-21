@@ -224,6 +224,8 @@ def update_qr_settings(
 
 # --- Personal (dashboard, any role) ----------------------------------------
 def profile_employee(db: Session, prof: Profile):
+    if prof.temporary_employee_id is not None:
+        return db.get(Employee, prof.temporary_employee_id)
     emp = None
     if prof.google_sub:
         emp = db.scalar(select(Employee).where(Employee.google_sub == prof.google_sub))

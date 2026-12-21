@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from .database import get_db
 from .models import Employee, Profile
 from .security import TYPE_ADMIN, TYPE_EMPLOYEE, decode_token
+from .services.temporary_staff import require_temporary_session
 from .services.traffic import TRAFFIC_EMAIL
 from .services.telemetry_identity import attach_identity
 
@@ -45,6 +46,7 @@ def get_principal(
         emp = db.get(Employee, subject)
         if not emp or not emp.is_active:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Employee not found or inactive")
+        require_temporary_session(db, emp, payload)
         attach_identity(request, emp, TYPE_EMPLOYEE)
         return Principal(type=TYPE_EMPLOYEE, employee=emp)
 
@@ -52,6 +54,7 @@ def get_principal(
         prof = db.get(Profile, subject)
         if not prof:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Profile not found")
+        require_temporary_session(db, prof, payload)
         attach_identity(request, prof, TYPE_ADMIN)
         return Principal(type=TYPE_ADMIN, profile=prof)
 

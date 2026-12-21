@@ -60,9 +60,9 @@ def create_access_token(subject: str, token_type: str, extra: dict | None = None
     )
 
 
-def create_refresh_token(subject: str, token_type: str) -> str:
+def create_refresh_token(subject: str, token_type: str, extra: dict | None = None) -> str:
     return _create_token(
-        subject, token_type, _REFRESH, {},
+        subject, token_type, _REFRESH, extra or {},
         timedelta(days=settings.refresh_token_expire_days),
     )
 

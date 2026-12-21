@@ -3,21 +3,26 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..database import get_db
 from ..deps import get_current_employee, require_roles
-from ..models import ADMIN_ROLES, USER_MANAGER_ROLES, VIEW_ALL_ROLES, Employee, StaffWorkDay
+from ..models import ADMIN_ROLES, ROLE_EMPLOYEE, USER_MANAGER_ROLES, VIEW_ALL_ROLES, Agency, Employee, Profile, StaffWorkDay
 from ..schemas import (
     EmployeeCreate,
     EmployeeOut,
     EmployeePasswordUpdate,
     EmployeeSelfUpdate,
     EmployeeUpdate,
+    TemporaryStaffCreate,
+    TemporaryStaffInvitation,
 )
 from ..security import hash_password
+from ..services.attendance import today
+from ..services.temporary_staff import invite, temporary_employee
+from ..services.traffic import TRAFFIC_EMAIL
 from ..services.work_schedule import with_pattern
 
 router = APIRouter(prefix="/employees", tags=["employees"])
@@ -89,6 +94,8 @@ def create_employee(
     body: EmployeeCreate, db: Session = Depends(get_db), _=Depends(require_roles(*ADMIN_ROLES))
 ):
     values = body.model_dump()
+    if body.email and temporary_employee(db, body.email):
+        raise HTTPException(409, "This email already belongs to a temporary staff account.")
     if body.work_schedule is not None:
         values["work_schedule"] = body.work_schedule.model_dump(mode="json", exclude={"previous"})
     emp = Employee(**values)
@@ -98,6 +105,51 @@ def create_employee(
     return emp
 
 
+@router.post("/temporary", response_model=TemporaryStaffInvitation, status_code=status.HTTP_201_CREATED)
+def create_temporary_staff(
+    body: TemporaryStaffCreate, db: Session = Depends(get_db), _=Depends(require_roles(*ADMIN_ROLES)),
+):
+    start = today()
+    if body.access_ends_on < start:
+        raise HTTPException(400, "Choose an access end date of today or later.")
+    agency = db.get(Agency, body.agency_id)
+    if agency is None or not agency.is_active:
+        raise HTTPException(400, "Choose an active agency.")
+    email = body.email.lower()
+    conflict = HTTPException(409, "This email already belongs to a Clockit account or employee record.")
+    if email == TRAFFIC_EMAIL or db.scalar(select(Profile.id).where(func.lower(func.trim(Profile.email)) == email)):
+        raise conflict
+    if db.scalar(select(Employee.id).where(func.lower(func.trim(Employee.email)) == email).limit(1)):
+        raise conflict
+
+    employee = Employee(
+        id=uuid.uuid4(), name=body.name, email=email, agency=agency,
+        employment_type=body.employment_type, date_join=start, temporary_access_ends_on=body.access_ends_on,
+        is_active=True,
+    )
+    db.add(employee)
+    try:
+        db.flush()
+        db.add(Profile(email=email, full_name=body.name, role=ROLE_EMPLOYEE, temporary_employee_id=employee.id))
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise conflict from exc
+    sent = invite(db, employee)
+    return TemporaryStaffInvitation(employee=EmployeeOut.model_validate(employee), invitation_sent=sent)
+
+
+@router.post("/{employee_id}/temporary-invitation", response_model=TemporaryStaffInvitation)
+def resend_temporary_staff_invitation(
+    employee_id: uuid.UUID, db: Session = Depends(get_db), _=Depends(require_roles(*ADMIN_ROLES)),
+):
+    employee = db.get(Employee, employee_id, with_for_update=True)
+    if employee is None or employee.temporary_access_ends_on is None:
+        raise HTTPException(404, "Temporary staff account not found.")
+    sent = invite(db, employee)
+    return TemporaryStaffInvitation(employee=EmployeeOut.model_validate(employee), invitation_sent=sent)
+
+
 @router.patch("/{employee_id}", response_model=EmployeeOut)
 def update_employee(
     employee_id: uuid.UUID,
@@ -105,7 +157,7 @@ def update_employee(
     db: Session = Depends(get_db),
     _=Depends(require_roles(*ADMIN_ROLES)),
 ):
-    emp = db.get(Employee, employee_id, with_for_update=bool({"email", "work_schedule"} & body.model_fields_set))
+    emp = db.get(Employee, employee_id, with_for_update=bool({"email", "work_schedule", "is_active"} & body.model_fields_set))
     if not emp:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
     values = body.model_dump(exclude_unset=True)
@@ -116,7 +168,17 @@ def update_employee(
         current_email = (emp.email or "").strip().lower()
         new_email = (values["email"] or "").strip().lower()
         if new_email != current_email:
+            if emp.temporary_access_ends_on is not None:
+                raise HTTPException(409, "The email for a temporary staff account cannot be changed.")
+            if new_email and temporary_employee(db, new_email):
+                raise HTTPException(409, "This email already belongs to a temporary staff account.")
             emp.password_hash = None
+        elif emp.temporary_access_ends_on is not None:
+            values.pop("email")
+    if values.get("is_active") is False and emp.temporary_access_ends_on is not None and emp.is_active:
+        emp.temporary_auth_version += 1
+        emp.temporary_setup_hash = None
+        emp.temporary_setup_expires_at = None
     for key, value in values.items():
         setattr(emp, key, value)
     db.commit()
@@ -139,6 +201,8 @@ def set_employee_password(
     emp = db.get(Employee, employee_id, with_for_update=True)
     if not emp:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
+    if emp.temporary_access_ends_on is not None:
+        raise HTTPException(409, "Temporary staff set their own password during account setup.")
     if not emp.email or not emp.email.strip() or not emp.is_active:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "An active employee with a work email is required.")
 
