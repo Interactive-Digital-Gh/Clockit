@@ -85,7 +85,7 @@ export function recordsByEmployee(records: AttendanceRecord[]): Map<string, Map<
 }
 
 /** Was this person expected in on `date`? Off-duty schedule days don't count as absences. */
-export function isExpected(employee: Pick<Employee, "work_schedule" | "assignments" | "date_join" | "temporary_access_ends_on">, date: string, holidays?: PublicHolidays): boolean {
+export function isExpected(employee: Pick<Employee, "work_schedule" | "assignments" | "date_join" | "temporary_access_ends_on" | "ritevizor_linked">, date: string, holidays?: PublicHolidays): boolean {
   return isWithinPlacement(employee, date) && effectiveMode(employee, date, holidays) !== "off"
 }
 

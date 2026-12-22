@@ -15,9 +15,9 @@ export function plannedMode(schedule: WorkSchedule | null | undefined, date: str
 }
 type WorkPlan = Pick<Employee, "work_schedule" | "assignments"> & Pick<PersonalSchedule, "public_holidays">
 
-export function isWithinPlacement(employee: Pick<Employee, "date_join" | "temporary_access_ends_on">, date: string) {
-  if (!employee.temporary_access_ends_on) return true
-  return (!employee.date_join || date >= employee.date_join) && date <= employee.temporary_access_ends_on
+export function isWithinPlacement(employee: Pick<Employee, "date_join" | "temporary_access_ends_on" | "ritevizor_linked">, date: string) {
+  if (!employee.temporary_access_ends_on && !employee.ritevizor_linked) return true
+  return (!employee.date_join || date >= employee.date_join) && (!employee.temporary_access_ends_on || date <= employee.temporary_access_ends_on)
 }
 
 export function effectiveMode(plan: WorkPlan | null | undefined, date: string, holidays = plan?.public_holidays) {

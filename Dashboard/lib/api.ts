@@ -5,7 +5,7 @@ export { ApiError } from "@/lib/browser-session"
 import { emitTelemetry, startTelemetryAction, trackFeature } from "@/lib/client-diagnostics"
 import { apiFeature } from "@/lib/telemetry-contract"
 import type { InstrumentationPeriod, InstrumentationReport, InstrumentationSessionEvent } from "@/lib/instrumentation-types"
-import type { PersonalSchedule, ScheduleWeek, StaffLocation, WorkPattern } from "@/lib/types"
+import type { PersonalSchedule, RiteVizorRosterPreview, ScheduleWeek, StaffLocation, WorkPattern } from "@/lib/types"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010"
 
@@ -184,7 +184,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  employees: () => apiFetch<Employee[]>("/employees"),
+  employees: () => apiFetch<Employee[]>("/employees", { cache: "no-store" }),
+  previewRiteVizorRoster: () => apiFetch<RiteVizorRosterPreview>("/employees/ritevizor/preview", { method: "POST", cache: "no-store" }),
+  applyRiteVizorRoster: (revision: string) => apiFetch<RiteVizorRosterPreview>("/employees/ritevizor/apply", {
+    method: "POST", body: JSON.stringify({ revision }), cache: "no-store",
+  }),
   createTemporaryStaff: (details: TemporaryStaffDetails) =>
     apiFetch<TemporaryStaffInvitation>("/employees/temporary", {
       method: "POST", body: JSON.stringify(details),

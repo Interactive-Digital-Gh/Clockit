@@ -14,6 +14,7 @@ import { AgencyPill } from "@/components/agency-pill"
 import { EmployeeDetailsDialog } from "@/components/employee-details-dialog"
 import { EmployeeSchedule } from "@/components/employee-schedule"
 import { RequireRole } from "@/components/require-role"
+import { RiteVizorSyncDialog } from "@/components/ritevizor-sync-dialog"
 import { TemporaryStaffInviteDialog } from "@/components/temporary-staff-invite-dialog"
 import { useAttendanceRange } from "@/hooks/use-attendance"
 import { api, ApiError } from "@/lib/api"
@@ -196,7 +197,10 @@ function EmployeesPageContent({ canSetPasswords, holidays }: { canSetPasswords: 
 
       <SectionCard>
         <div className="px-6 pt-6">
-          <SectionHeader icon={UsersRound} title="All employees" />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <SectionHeader icon={UsersRound} title="All employees" />
+            <RiteVizorSyncDialog onApplied={async () => setEmployees(await api.employees())} />
+          </div>
           <div className="flex flex-wrap gap-2 pt-4 pb-4">
             <FilterChip active={filter === "all"} onClick={() => selectFilter("all")}>
               All {counts.all}

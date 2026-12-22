@@ -42,9 +42,28 @@ export interface Employee {
   date_join?: string | null
   temporary_access_ends_on?: string | null
   temporary_account_status?: "pending" | "active" | "expired" | "disabled" | null
+  ritevizor_linked?: boolean
   agency_id: string | null
   is_active: boolean | null
   agency?: Pick<Agency, "id" | "name"> | null
+}
+
+export interface RiteVizorRosterChange {
+  source_id: string
+  name: string
+  email: string
+  agency: string
+  action: "add" | "update" | "link" | "review"
+  fields: Record<string, { before: string | null; after: string }>
+  reason: string | null
+}
+
+export interface RiteVizorRosterPreview {
+  revision: string
+  total: number
+  unchanged: number
+  excluded_companies: Record<string, number>
+  changes: RiteVizorRosterChange[]
 }
 
 export interface AttendanceSession {
