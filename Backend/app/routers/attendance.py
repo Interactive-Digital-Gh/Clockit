@@ -57,7 +57,7 @@ def _mint_qr_token() -> str:
 # --- Employee (mobile) ------------------------------------------------------
 @router.get("/me/today", response_model=AttendanceOut | None)
 def my_today(db: Session = Depends(get_db), emp: Employee = Depends(get_current_employee)):
-    return svc.get_today_record(db, emp.id)
+    return svc.current_record(db, emp.id)
 
 
 @router.get("/me/history", response_model=list[AttendanceOut])
@@ -83,6 +83,10 @@ def clock_in(
     db: Session = Depends(get_db),
     emp: Employee = Depends(get_current_employee),
 ):
+    return _employee_clock_in(body, request, db, emp)
+
+
+def _employee_clock_in(body: ClockInRequest, request: Request, db: Session, emp: Employee):
     # Never blocks — classify where the clock-in happened for the admins.
     public_ip = get_client_ip(request)
     agency = emp.agency
@@ -102,17 +106,21 @@ def clock_in(
         if not secrets.compare_digest(body.qr_token.encode(), live.token.encode()):
             raise HTTPException(status.HTTP_409_CONFLICT, "This QR code has expired. Please scan the current code at the front desk.")
         verified, source = True, "office_qr"
-    return svc.clock_in(
-        db,
-        emp.id,
-        verification_method="qr" if body.qr_token is not None else "manual",
-        location_verified=verified,
-        verification_source=source,
-        public_ip=public_ip,
-        local_ip=body.local_ip,
-        latitude=body.latitude,
-        longitude=body.longitude,
-    )
+    try:
+        return svc.clock_in(
+            db,
+            emp.id,
+            verification_method="qr" if body.qr_token is not None else "manual",
+            location_verified=verified,
+            verification_source=source,
+            public_ip=public_ip,
+            local_ip=body.local_ip,
+            latitude=body.latitude,
+            longitude=body.longitude,
+            shift_check_in=body.shift_check_in,
+        )
+    except svc.ClockInConflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
 
 @router.post("/clock-out", response_model=AttendanceOut)
@@ -268,7 +276,7 @@ def my_attendance_as_profile(
 @router.get("/my/today", response_model=AttendanceOut | None)
 def my_today_as_profile(db: Session = Depends(get_db), prof: Profile = Depends(get_current_admin)):
     emp = svc.get_or_create_employee_for_profile(db, prof)
-    return svc.get_today_record(db, emp.id)
+    return svc.current_record(db, emp.id)
 
 
 @router.post("/my/clock-in", response_model=AttendanceOut)
@@ -282,35 +290,7 @@ def my_clock_in_as_profile(
     verification as the mobile endpoint, just resolved from a Profile
     instead of an Employee token."""
     emp = svc.get_or_create_employee_for_profile(db, prof)
-    public_ip = get_client_ip(request)
-    agency = emp.agency
-    network_config = agency.network_config if agency else None
-    verified, source = classify_location(
-        public_ip,
-        body.local_ip,
-        network_config,
-        agency_latitude=float(agency.latitude) if agency and agency.latitude is not None else None,
-        agency_longitude=float(agency.longitude) if agency and agency.longitude is not None else None,
-        agency_radius_m=agency.geofence_radius_m if agency else None,
-        device_latitude=body.latitude,
-        device_longitude=body.longitude,
-    )
-    if body.qr_token is not None:
-        live = _current_qr_autorotate(db)
-        if not secrets.compare_digest(body.qr_token.encode(), live.token.encode()):
-            raise HTTPException(status.HTTP_409_CONFLICT, "This QR code has expired. Please scan the current code at the front desk.")
-        verified, source = True, "office_qr"
-    return svc.clock_in(
-        db,
-        emp.id,
-        verification_method="qr" if body.qr_token is not None else "manual",
-        location_verified=verified,
-        verification_source=source,
-        public_ip=public_ip,
-        local_ip=body.local_ip,
-        latitude=body.latitude,
-        longitude=body.longitude,
-    )
+    return _employee_clock_in(body, request, db, emp)
 
 
 @router.post("/my/clock-out", response_model=AttendanceOut)

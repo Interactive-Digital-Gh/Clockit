@@ -5,9 +5,8 @@ distribution (early / L1 / L2 / L3) with a week-over-week comparison, a
 per-employee table of days early/late/present/absent, an interpretation
 section, a "late 2+ days" table, and an absentee table.
 
-Lateness bands follow the configured shift start (settings.shift_start_hour /
-_minute), matching services/attendance.py's convention of reading the
-clock-in timestamp's own wall clock.
+Lateness bands use the planned shift start recorded at arrival, with the
+configured office-day bands as the fallback for records without shift hours.
 
 One builder powers both the dashboard's on-demand "Email report" action and
 the weekly scheduled send.
@@ -40,9 +39,9 @@ settings = get_settings()
 # bands used in the existing hand-made report.
 BAND_LABELS = (
     "Early",
-    "L1 (8:31am-9:00am)",
-    "L2 (9:01am-10:00am)",
-    "L3 (after 10:00am)",
+    "L1 (up to 30 min)",
+    "L2 (31-90 min)",
+    "L3 (over 90 min)",
 )
 BAND_COLORS = ((34, 139, 94), (232, 168, 56), (222, 110, 46), (255, 59, 84))
 
@@ -117,6 +116,12 @@ def working_days_between(start: date, end: date) -> int:
 def _band_of(record: AttendanceRecord) -> int:
     """0=early, 1=L1, 2=L2, 3=L3, from the clock-in wall clock."""
     t = record.clock_in_time
+    scheduled_start = getattr(record, "scheduled_start_at", None)
+    if scheduled_start is not None:
+        if record.status != "late":
+            return 0
+        delay = (t - scheduled_start).total_seconds() // 60
+        return 1 if delay <= 30 else 2 if delay <= 90 else 3
     minutes = t.hour * 60 + t.minute
     shift_start = settings.shift_start_hour * 60 + settings.shift_start_minute
     if minutes <= shift_start:

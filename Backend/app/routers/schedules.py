@@ -15,7 +15,7 @@ from ..schemas import PatternChange, ScheduleDay, ScheduleWeek, WeekChanges
 from ..services.public_holidays import GHANA_PUBLIC_HOLIDAYS
 from ..services.report_locations import work_days_in_range
 from ..services.traffic import staff_on_day
-from ..services.work_schedule import pattern_on, scheduled_mode, with_pattern
+from ..services.work_schedule import pattern_for_employee, pattern_on, scheduled_mode, with_pattern
 from .traffic import TrafficAccess, company_scope
 
 router = APIRouter(prefix="/schedules", tags=["schedules"])
@@ -126,5 +126,5 @@ def save_pattern(employee_id: UUID, body: PatternChange, access: TrafficAccess |
     if access and body.pattern and not staff_on_day(employee, body.pattern.starts_on):
         raise HTTPException(404, "Employee is outside the roster on the start date.")
     check_version(employee, body.version)
-    employee.work_schedule = with_pattern(employee.work_schedule, body.pattern.model_dump(mode="json")) if body.pattern else None
+    employee.work_schedule = with_pattern(employee.work_schedule, pattern_for_employee(employee, body.pattern)) if body.pattern else None
     db.commit()

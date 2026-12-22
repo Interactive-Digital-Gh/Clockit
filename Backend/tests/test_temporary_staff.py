@@ -132,17 +132,19 @@ class TemporaryStaffTests(unittest.TestCase):
                 self.assertEqual(self.client.get("/auth/me", headers=headers).status_code, 401)
 
     def test_hr_can_retry_delivery_but_cannot_duplicate_or_bypass_setup(self):
+        self.details.update(name="Test Security Officer", employment_type="Security Officer")
         self.assertEqual(self.invite("front_desk").status_code, 403)
         self.mail.assert_not_called()
         self.mail.return_value = False
         response = self.invite("it")
         self.assertEqual(response.status_code, 201, response.text)
         self.assertFalse(response.json()["invitation_sent"])
+        self.assertEqual(response.json()["employee"]["employment_type"], "Security Officer")
         employee_id = response.json()["employee"]["id"]
         first_code = self.invitation_password()
         self.assertEqual(self.invite().status_code, 409)
 
-        identity = {"sub": "new-google-account", "name": "Test Intern", "email": "personal@example.org"}
+        identity = {"sub": "new-google-account", "name": self.details["name"], "email": "personal@example.org"}
         with patch("app.routers.auth.verify_google_id_token", return_value=identity):
             for account in ("admin", "employee"):
                 self.assertEqual(self.client.post(f"/auth/google/{account}", json={"id_token": "stub"}).status_code, 403)
@@ -160,6 +162,7 @@ class TemporaryStaffTests(unittest.TestCase):
         response = self.client.post(retry, headers=self.headers["hr"])
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.json()["invitation_sent"])
+        self.assertIn("Your placement type is Security Officer.", self.mail.call_args.args[2])
         second_code = self.invitation_password()
         self.assertEqual(self.setup(first_code).status_code, 400)
         self.assertEqual(self.setup(second_code).status_code, 204)

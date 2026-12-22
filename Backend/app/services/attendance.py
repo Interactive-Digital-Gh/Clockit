@@ -5,7 +5,7 @@ attendanceService.ts) where they were trusted and spoofable. They now run
 server-side.
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..models import Agency, AttendanceRecord, AttendanceSession, Employee, Profile
+from .work_schedule import employee_shift, is_security_placement
 
 settings = get_settings()
 
@@ -37,6 +38,10 @@ def today() -> date:
     return datetime.now(timezone.utc).date()
 
 
+def _in_utc(value: datetime) -> datetime:
+    return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 def find_agency_by_email_domain(db: Session, email: str) -> Agency | None:
     """Match a new sign-up's email domain against each active agency's
     configured `email_domains` (e.g. HQ -> ["interactivedigital.com"]) so
@@ -59,15 +64,15 @@ def get_default_agency(db: Session) -> Agency | None:
     return db.scalar(select(Agency).where(Agency.agency_code == "ID-HQ"))
 
 
-def is_late(clock_in: datetime) -> bool:
-    """True if clock-in is past shift start + grace (local wall-clock of the ts)."""
-    cutoff = clock_in.replace(
+def is_late(clock_in: datetime, scheduled_start: datetime | None = None) -> bool:
+    """Compare the recorded arrival with the shift start and configured grace."""
+    start = scheduled_start or clock_in.replace(
         hour=settings.shift_start_hour,
-        minute=settings.shift_start_minute + settings.shift_grace_minutes,
+        minute=settings.shift_start_minute,
         second=0,
         microsecond=0,
     )
-    return clock_in > cutoff
+    return clock_in > start + timedelta(minutes=settings.shift_grace_minutes)
 
 
 def get_or_create_employee_for_profile(db: Session, profile: Profile) -> Employee:
@@ -107,6 +112,20 @@ def get_today_record(db: Session, employee_id, *, day: date | None = None, for_u
     return db.scalar(query.with_for_update() if for_update else query)
 
 
+def current_record(db: Session, employee_id, *, day: date | None = None, for_update: bool = False) -> AttendanceRecord | None:
+    day = day or today()
+    overnight = select(AttendanceRecord).where(
+        AttendanceRecord.employee_id == employee_id,
+        AttendanceRecord.date == day - timedelta(days=1),
+        AttendanceRecord.scheduled_end_at.is_not(None),
+        AttendanceRecord.clock_out_time.is_(None),
+    )
+    record = db.scalar(overnight.with_for_update() if for_update else overnight)
+    if record is not None and _in_utc(record.scheduled_end_at).date() == day:
+        return record
+    return get_today_record(db, employee_id, day=day, for_update=for_update)
+
+
 def get_open_session(db: Session, attendance_record_id) -> AttendanceSession | None:
     return db.scalar(
         select(AttendanceSession).where(
@@ -114,6 +133,28 @@ def get_open_session(db: Session, attendance_record_id) -> AttendanceSession | N
             AttendanceSession.clock_out_time.is_(None),
         )
     )
+
+
+_CHECK_IN_INTERVAL = timedelta(hours=2)
+
+
+def _record_shift_check_in(db: Session, record: AttendanceRecord, arrival: datetime, details: dict) -> AttendanceRecord:
+    if record.shift_check_ins is None:
+        raise ClockInConflict("Two-hour check-ins are available during a scheduled Security Officer shift.")
+    start = _in_utc(record.scheduled_start_at)
+    slot = (arrival - start) // _CHECK_IN_INTERVAL
+    if slot < 1:
+        raise ClockInConflict("The first two-hour check-in is not due yet.")
+    if slot >= 6:
+        raise ClockInConflict("The last check-in window has ended. Clock out to close the shift.")
+    scheduled_at = (start + slot * _CHECK_IN_INTERVAL).isoformat()
+    if any(entry["scheduled_at"] == scheduled_at for entry in record.shift_check_ins):
+        return record
+    check_in = {**details, "scheduled_at": scheduled_at, "clock_in_time": arrival.isoformat()}
+    record.shift_check_ins = [*record.shift_check_ins, check_in]
+    db.commit()
+    db.refresh(record)
+    return record
 
 
 def clock_in(
@@ -130,6 +171,7 @@ def clock_in(
     clocked_in_by: str | None = None,
     clock_in_reason: str | None = None,
     clock_in_time: datetime | None = None,
+    shift_check_in: bool = False,
 ) -> AttendanceRecord:
     """Open a session on today's record, creating the record on the first visit.
 
@@ -154,21 +196,6 @@ def clock_in(
         if arrival > now:
             raise InvalidClockInTime("The clock-in time cannot be in the future.")
 
-    record = get_today_record(db, employee_id, day=day, for_update=True)
-    if record is not None and get_open_session(db, record.id) is not None:
-        if assisted:
-            raise ClockInConflict("This employee is already clocked in.")
-        return record
-    # An open-ended session cannot start inside a gap between two visits.
-    # The locked daily summary holds the latest clock-out in UTC.
-    if record is not None and clock_in_time is not None:
-        last_out = record.clock_out_time
-        if last_out is not None and last_out.tzinfo is None:
-            last_out = last_out.replace(tzinfo=timezone.utc)
-        if last_out is None or arrival < last_out:
-            raise ClockInConflict("Choose a time at or after the employee’s last clock-out today.")
-
-    note_required = not location_verified and employee.work_mode_on(day) == "office"
     clock_in_details = dict(
         clock_in_time=arrival,
         verification_method=verification_method,
@@ -179,11 +206,43 @@ def clock_in(
         clock_in_latitude=latitude,
         clock_in_longitude=longitude,
     )
+    record = current_record(db, employee_id, day=day, for_update=True)
+    if record is not None and get_open_session(db, record.id) is not None:
+        if shift_check_in:
+            return _record_shift_check_in(db, record, arrival, clock_in_details)
+        if assisted:
+            raise ClockInConflict("This employee is already clocked in.")
+        return record
+    if shift_check_in:
+        raise ClockInConflict("Clock in to start your shift before recording a two-hour check-in.")
+
+    shift = employee_shift(employee, day)
+    prior_shift = employee_shift(employee, day - timedelta(days=1))
+    if prior_shift and arrival < prior_shift[1] and (not shift or arrival < shift[0]):
+        day -= timedelta(days=1)
+        shift = prior_shift
+        record = get_today_record(db, employee_id, day=day, for_update=True)
+    if record is not None and record.shift_check_ins is not None:
+        raise ClockInConflict("This security shift has already been closed.")
+    # An open-ended session cannot start inside a gap between two visits.
+    # The locked daily summary holds the latest clock-out in UTC.
+    if record is not None and clock_in_time is not None:
+        last_out = record.clock_out_time
+        if last_out is not None and last_out.tzinfo is None:
+            last_out = last_out.replace(tzinfo=timezone.utc)
+        if last_out is None or arrival < last_out:
+            raise ClockInConflict("Choose a time at or after the employee’s last clock-out today.")
+
+    note_required = not location_verified and employee.work_mode_on(day) == "office"
     if record is None:
+        start, end = shift if shift else (None, None)
         record = AttendanceRecord(
             employee_id=employee_id,
             date=day,
-            status="late" if is_late(arrival) else "present",
+            status="late" if is_late(arrival, start) else "present",
+            scheduled_start_at=start,
+            scheduled_end_at=end,
+            shift_check_ins=[] if shift and is_security_placement(employee) else None,
             work_location_note_required=note_required,
             **clock_in_details,
         )
@@ -209,7 +268,7 @@ def clock_in(
 def clock_out(db: Session, employee_id) -> AttendanceRecord:
     """Closes today's open session and recomputes total_hours across all of
     today's sessions. Raises if nothing is currently open."""
-    record = get_today_record(db, employee_id, for_update=True)
+    record = current_record(db, employee_id, for_update=True)
     if record is None:
         raise ValueError("No open clock-in found for today.")
 
@@ -228,7 +287,7 @@ def clock_out(db: Session, employee_id) -> AttendanceRecord:
     open_session.clock_out_time = now
     record.total_hours = round(
         sum(
-            (s.clock_out_time - s.clock_in_time).total_seconds()
+            (_in_utc(s.clock_out_time) - _in_utc(s.clock_in_time)).total_seconds()
             for s in sessions
             if s.clock_out_time is not None
         )

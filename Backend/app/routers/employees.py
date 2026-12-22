@@ -26,7 +26,7 @@ from ..services.attendance import today
 from ..services.ritevizor import sync_staff
 from ..services.temporary_staff import invite, temporary_employee
 from ..services.traffic import TRAFFIC_EMAIL
-from ..services.work_schedule import with_pattern
+from ..services.work_schedule import pattern_for_employee, with_pattern
 
 router = APIRouter(prefix="/employees", tags=["employees"])
 
@@ -100,7 +100,9 @@ def create_employee(
     if body.email and temporary_employee(db, body.email):
         raise HTTPException(409, "This email already belongs to a temporary staff account.")
     if body.work_schedule is not None:
-        values["work_schedule"] = body.work_schedule.model_dump(mode="json", exclude={"previous"})
+        if body.work_schedule.shift_hours is not None:
+            raise HTTPException(422, "Custom shift hours are available for temporary staff.")
+        values["work_schedule"] = body.work_schedule.model_dump(mode="json", exclude={"previous", "shift_hours"})
     emp = Employee(**values)
     db.add(emp)
     db.commit()
@@ -177,7 +179,7 @@ def update_employee(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
     values = body.model_dump(exclude_unset=True)
     if body.work_schedule is not None:
-        pattern = body.work_schedule.model_dump(mode="json", exclude={"previous"})
+        pattern = pattern_for_employee(emp, body.work_schedule)
         values["work_schedule"] = with_pattern(emp.work_schedule, pattern)
     if "email" in values:
         current_email = (emp.email or "").strip().lower()

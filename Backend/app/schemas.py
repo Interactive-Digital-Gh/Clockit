@@ -116,6 +116,18 @@ class AgencyRef(ORMModel):
 
 # --- Employees --------------------------------------------------------------
 WorkMode = Literal["office", "remote", "off_site", "off"]
+ShiftTime = Annotated[str, StringConstraints(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
+
+
+class ShiftHours(BaseModel):
+    start: ShiftTime
+    end: ShiftTime
+
+    @model_validator(mode="after")
+    def different_times(self):
+        if self.start == self.end:
+            raise ValueError("Choose different start and end times")
+        return self
 
 
 class WorkPattern(BaseModel):
@@ -123,6 +135,7 @@ class WorkPattern(BaseModel):
     pattern: Literal["cycle", "monthly"] = "cycle"
     starts_on: date
     weeks: list[list[WorkMode]] = Field(min_length=1, max_length=52)
+    shift_hours: ShiftHours | None = None
 
     @model_validator(mode="after")
     def valid_pattern(self):
@@ -230,7 +243,7 @@ class TemporaryStaffCreate(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
     email: EmailStr
     agency_id: uuid.UUID
-    employment_type: Literal["Intern", "National Service"]
+    employment_type: Literal["Intern", "National Service", "Security Officer"]
     access_ends_on: date
 
 
@@ -252,6 +265,7 @@ class TemporaryStaffPasswordChange(BaseModel):
 
 # --- Attendance -------------------------------------------------------------
 class ClockInRequest(BaseModel):
+    shift_check_in: bool = False
     qr_token: str | None = Field(default=None, max_length=2048)
     # Device-reported LAN IP, validated against the agency's allowed subnets.
     local_ip: str | None = None
@@ -293,6 +307,18 @@ class AttendanceSessionOut(ORMModel):
     clock_in_longitude: float | None = None
 
 
+class ShiftCheckIn(BaseModel):
+    scheduled_at: datetime
+    clock_in_time: datetime
+    verification_method: str
+    verification_source: str
+    location_verified: bool
+    clock_in_public_ip: str | None = None
+    clock_in_local_ip: str | None = None
+    clock_in_latitude: float | None = None
+    clock_in_longitude: float | None = None
+
+
 class AttendanceOut(ORMModel):
     id: uuid.UUID
     employee_id: uuid.UUID
@@ -300,6 +326,9 @@ class AttendanceOut(ORMModel):
     clock_in_time: datetime
     clock_out_time: datetime | None = None
     status: str
+    scheduled_start_at: datetime | None = None
+    scheduled_end_at: datetime | None = None
+    shift_check_ins: list[ShiftCheckIn] | None = None
     late_reason: str | None = None
     work_location_note: str | None = None
     work_location_note_required: bool = False

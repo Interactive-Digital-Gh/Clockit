@@ -85,6 +85,52 @@ class TrafficWorkspaceTests(unittest.TestCase):
     def get(self, path, profile):
         return self.client.get(path, headers=self.headers(profile))
 
+    def test_security_officer_shift_keeps_check_ins_and_clock_out_on_the_original_day(self):
+        from app.services import attendance
+
+        officer = self.new(Employee, name="Test Officer", employment_type="Security Officer", agency=self.hq,
+                           temporary_access_ends_on=self.day + timedelta(days=2))
+        self.db.commit()
+        pattern_path = f"/schedules/{officer.id}/pattern"
+        version = self.get(f"/schedules/{officer.id}/week/{self.day}", self.hr).json()["version"]
+        pattern = {"starts_on": str(self.day), "weeks": [["office"] * 7], "shift_hours": {"start": "18:00", "end": "05:00"}}
+        result = self.client.put(pattern_path, headers=self.headers(self.hr), json={"version": version, "pattern": pattern})
+        self.assertEqual(result.status_code, 422, result.text)
+        pattern["shift_hours"]["end"] = "06:00"
+        result = self.client.put(pattern_path, headers=self.headers(self.hr), json={"version": version, "pattern": pattern})
+        self.assertEqual(result.status_code, 204, result.text)
+        self.db.refresh(officer)
+
+        shift_start = self.when.replace(hour=18)
+        with patch.object(attendance, "datetime") as clock:
+            clock.now.return_value = shift_start + timedelta(minutes=5)
+            record = attendance.clock_in(self.db, officer.id, location_verified=True, verification_source="office_qr")
+            record_id = record.id
+            self.assertEqual(record.status, "present")
+            self.assertTrue(attendance.is_late(shift_start + timedelta(minutes=6), shift_start))
+            self.assertEqual(record.shift_check_ins, [])
+            with self.assertRaises(attendance.ClockInConflict):
+                attendance.clock_in(self.db, officer.id, shift_check_in=True)
+
+            clock.now.return_value = shift_start + timedelta(hours=2)
+            attendance.clock_in(self.db, officer.id, shift_check_in=True, verification_source="off_site")
+            attendance.clock_in(self.db, officer.id, shift_check_in=True, verification_source="office_qr")
+            self.assertEqual(len(record.shift_check_ins), 1)
+            self.assertEqual(record.shift_check_ins[0]["verification_source"], "off_site")
+
+            clock.now.return_value = shift_start + timedelta(hours=6)
+            self.assertEqual(attendance.current_record(self.db, officer.id).id, record_id)
+            attendance.clock_in(self.db, officer.id, shift_check_in=True, location_verified=True, verification_source="office_qr")
+            self.assertEqual(len(record.shift_check_ins), 2)
+            self.assertEqual(record.shift_check_ins[1]["verification_source"], "office_qr")
+
+            clock.now.return_value = shift_start + timedelta(hours=12, minutes=5)
+            result = attendance.clock_out(self.db, officer.id)
+            self.assertEqual(result.id, record_id)
+            self.assertEqual(result.date, self.day)
+            self.assertEqual(float(result.total_hours), 12)
+            self.assertEqual(len(result.sessions), 1)
+
     def test_hr_can_schedule_employees_but_only_user_managers_can_set_their_password(self):
         employee = self.new(Employee, name="Agency employee", email="agency.employee@example.org",
                             agency=self.other, password_hash="existing-hash")

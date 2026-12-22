@@ -61,7 +61,7 @@ def invite(db: Session, employee: Employee) -> bool:
     app_url = get_settings().app_url.rstrip("/")
     body = (
         f"Hi {current.name},\n\n"
-        f"You've been added to Clockit as {current.employment_type} staff. "
+        f"You've been added to Clockit. Your placement type is {current.employment_type}. "
         f"Your account is available through {current.temporary_access_ends_on:%d %B %Y} (Ghana time).\n\n"
         f"Set up your account: {app_url}/login/setup\n"
         f"Email: {current.email}\n"
