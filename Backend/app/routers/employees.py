@@ -16,11 +16,14 @@ from ..schemas import (
     EmployeePasswordUpdate,
     EmployeeSelfUpdate,
     EmployeeUpdate,
+    RiteVizorRosterApply,
+    RiteVizorRosterPreview,
     TemporaryStaffCreate,
     TemporaryStaffInvitation,
 )
 from ..security import hash_password
 from ..services.attendance import today
+from ..services.ritevizor import sync_staff
 from ..services.temporary_staff import invite, temporary_employee
 from ..services.traffic import TRAFFIC_EMAIL
 from ..services.work_schedule import with_pattern
@@ -103,6 +106,18 @@ def create_employee(
     db.commit()
     db.refresh(emp)
     return emp
+
+
+@router.post("/ritevizor/preview", response_model=RiteVizorRosterPreview)
+def preview_ritevizor_staff(db: Session = Depends(get_db), _=Depends(require_roles(*ADMIN_ROLES))):
+    return sync_staff(db)
+
+
+@router.post("/ritevizor/apply", response_model=RiteVizorRosterPreview)
+def apply_ritevizor_staff(
+    body: RiteVizorRosterApply, db: Session = Depends(get_db), _=Depends(require_roles(*ADMIN_ROLES)),
+):
+    return sync_staff(db, body.revision)
 
 
 @router.post("/temporary", response_model=TemporaryStaffInvitation, status_code=status.HTTP_201_CREATED)

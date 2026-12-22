@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr = SecretStr("")
     openai_insights_model: str = "gpt-6.1-terra"
 
+    # Server-side access to the Ninani Group RiteVizor work directory.
+    ritevizor_api_key: SecretStr = SecretStr("")
+    ritevizor_agency_map: dict[str, str] = {}
+
     # --- Outbound email (SMTP) ------------------------------------------------
     # Gmail Workspace relay (same account VouchFlow/Nubiro/Sway use). Unset
     # smtp_host disables sending — the mailer becomes a no-op rather than an

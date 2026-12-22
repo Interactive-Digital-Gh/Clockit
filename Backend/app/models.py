@@ -94,6 +94,8 @@ class Employee(Base):
     temporary_setup_hash: Mapped[str | None] = mapped_column(String)
     temporary_setup_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     temporary_auth_version: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    ritevizor_id: Mapped[str | None] = mapped_column(String(128), unique=True)
+    ritevizor_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
@@ -128,6 +130,10 @@ class Employee(Base):
         if self.temporary_access_ends_on < today():
             return "expired"
         return "active" if self.temporary_password_hash else "pending"
+
+    @property
+    def ritevizor_linked(self) -> bool:
+        return self.ritevizor_id is not None
 
     @property
     def assignments(self) -> dict[date, str]:

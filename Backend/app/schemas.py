@@ -196,6 +196,34 @@ class EmployeeOut(ORMModel, EmployeeBase):
     agency: AgencyRef | None = None
     temporary_access_ends_on: date | None = None
     temporary_account_status: Literal["pending", "active", "expired", "disabled"] | None = None
+    ritevizor_linked: bool = False
+
+
+class RiteVizorFieldChange(BaseModel):
+    before: str | None = None
+    after: str
+
+
+class RiteVizorRosterChange(BaseModel):
+    source_id: str
+    name: str
+    email: str
+    agency: str
+    action: Literal["add", "update", "link", "review"]
+    fields: dict[str, RiteVizorFieldChange] = Field(default_factory=dict)
+    reason: str | None = None
+
+
+class RiteVizorRosterPreview(BaseModel):
+    revision: str
+    total: int
+    unchanged: int
+    excluded_companies: dict[str, int]
+    changes: list[RiteVizorRosterChange]
+
+
+class RiteVizorRosterApply(BaseModel):
+    revision: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class TemporaryStaffCreate(BaseModel):
