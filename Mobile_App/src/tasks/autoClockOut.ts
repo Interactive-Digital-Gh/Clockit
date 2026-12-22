@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { checkCompanyNetwork } from '../utils/networkCheck';
-import { fetchAgencyAllowedSubnets, clockOutEmployee } from '../services/attendanceService';
+import { fetchAgencyAllowedSubnets, clockOutEmployee, fetchTodayAttendance } from '../services/attendanceService';
 import { UserProfile } from '../context/AppContext';
 
 const OFF_NETWORK_KEY = '@autoClockOut:offNetworkSince';
@@ -60,6 +60,12 @@ export async function runAutoClockOutCheck(user: UserProfile): Promise<boolean> 
 
   const offSince = Number(raw);
   if (now - offSince < GRACE_MS) return false;
+
+  const record = await fetchTodayAttendance(user.id);
+  if (record?.shift_check_ins != null) {
+    await AsyncStorage.removeItem(OFF_NETWORK_KEY);
+    return false;
+  }
 
   // Grace period expired — clock out
   await clockOutEmployee(user.id);

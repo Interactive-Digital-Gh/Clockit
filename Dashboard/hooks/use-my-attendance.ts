@@ -82,6 +82,18 @@ export function useMyAttendance(limit = 90) {
     [applyClockRecord]
   )
 
+  const shiftCheckIn = React.useCallback(async () => {
+    setWorking(true)
+    try {
+      applyClockRecord(await api.myClockIn({ ...await getLocation(), shift_check_in: true }))
+      toast.success("Shift check-in recorded")
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : "Could not record your shift check-in.")
+    } finally {
+      setWorking(false)
+    }
+  }, [applyClockRecord])
+
   const clockOut = React.useCallback(async () => {
     setWorking(true)
     try {
@@ -109,5 +121,5 @@ export function useMyAttendance(limit = 90) {
     setRecords(current => current.map(record => record.id === recordId ? { ...record, work_location_note: note } : record))
   }
 
-  return { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, applyWorkLocationNote, plan, modeToday, agency: plan?.agency ?? null }
+  return { records, today, isLoading, working, now, clockIn, clockOut, shiftCheckIn, applyLateReason, applyWorkLocationNote, plan, modeToday, agency: plan?.agency ?? null }
 }

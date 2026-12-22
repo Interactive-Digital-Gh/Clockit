@@ -117,12 +117,13 @@ export async function clockInEmployee(
   _employeeId: string,
   background = false,
   qrToken?: string,
+  shiftCheckIn = false,
 ): Promise<AttendanceRecord> {
   const [localIp, location] = await Promise.all([
     getLocalIpAddress(),
     qrToken ? Promise.resolve(null) : background ? getBackgroundLocationIfAvailable() : getDeviceLocation(),
   ]);
-  return api.clockIn(localIp, location, qrToken);
+  return api.clockIn(localIp, location, qrToken, shiftCheckIn);
 }
 
 /** Close today's open clock-in. */

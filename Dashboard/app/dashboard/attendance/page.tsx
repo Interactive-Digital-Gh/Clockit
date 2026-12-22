@@ -24,6 +24,7 @@ import { ExportMenu } from "@/components/export-menu"
 import { EmployeeClockInDialog } from "@/components/employee-clock-in-dialog"
 import { PublicHolidaysDialog } from "@/components/public-holidays-dialog"
 import { ASSISTED_CLOCK_IN_ROLE, LOCATION_TITLE } from "@/components/session-details"
+import { SecurityShiftCheckIns } from "@/components/security-shift-check-ins"
 import { RequireRole } from "@/components/require-role"
 import { useAttendanceRange, useEmployees } from "@/hooks/use-attendance"
 import {
@@ -346,8 +347,6 @@ function WeekTableRow({
 const TIMELINE_START = 7 * 60
 const TIMELINE_END = 19 * 60
 const TIMELINE_TICKS = [7, 10, 13, 16, 19]
-const position = (minutes: number) =>
-  ((Math.min(Math.max(minutes, TIMELINE_START), TIMELINE_END) - TIMELINE_START) / (TIMELINE_END - TIMELINE_START)) * 100
 
 function StatTile({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
   return (
@@ -360,25 +359,33 @@ function StatTile({ label, value, warn }: { label: string; value: string; warn?:
   )
 }
 
-function DayTimeline({ record, isToday, now }: { record: AttendanceRecord; isToday: boolean; now: Date }) {
+function DayTimeline({ record, isToday, now, fullDay }: { record: AttendanceRecord; isToday: boolean; now: Date; fullDay: boolean }) {
   const sessions = sessionsOf(record)
-  const nowMinutes = now.getHours() * 60 + now.getMinutes()
-  const firstIn = minutesOfDay(sessions[0].clock_in_time)
+  const dayStart = Date.parse(`${record.date}T00:00:00Z`)
+  const lower = fullDay ? 0 : TIMELINE_START
+  const upper = fullDay ? 24 * 60 : TIMELINE_END
+  const position = (minutes: number) => ((Math.min(Math.max(minutes, lower), upper) - lower) / (upper - lower)) * 100
+  const minute = (timestamp: string) => fullDay ? (Date.parse(timestamp) - dayStart) / 60_000 : minutesOfDay(timestamp)
+  const nowMinutes = minute(now.toISOString())
+  const firstIn = minute(sessions[0].clock_in_time)
+  const start = record.scheduled_start_at ? minute(record.scheduled_start_at) : SHIFT_START_MINUTES
+  const openOvernight = Boolean(record.scheduled_end_at && record.scheduled_end_at.slice(0, 10) > record.date
+    && now.toISOString().slice(0, 10) <= record.scheduled_end_at.slice(0, 10))
   const spans = sessions.map((s) => ({
-    start: minutesOfDay(s.clock_in_time),
+    start: minute(s.clock_in_time),
     // An open session runs to now today; on a past day its end is unknown, so it gets no width.
-    end: s.clock_out_time ? minutesOfDay(s.clock_out_time) : isToday ? nowMinutes : minutesOfDay(s.clock_in_time),
+    end: s.clock_out_time ? minute(s.clock_out_time) : isToday || openOvernight ? nowMinutes : minute(s.clock_in_time),
     open: !s.clock_out_time,
   }))
-  const stillIn = isToday && spans[spans.length - 1].open
+  const stillIn = (isToday || openOvernight) && spans[spans.length - 1].open
 
   return (
     <div className="relative mt-2.5">
       <div className="relative h-3.5 overflow-hidden rounded-full border border-line bg-canvas">
-        {record.status === "late" && firstIn > SHIFT_START_MINUTES && (
+        {record.status === "late" && firstIn > start && (
           <span
             className="absolute inset-y-0 bg-[var(--chart-5)]"
-            style={{ left: `${position(SHIFT_START_MINUTES)}%`, width: `${position(firstIn) - position(SHIFT_START_MINUTES)}%` }}
+            style={{ left: `${position(start)}%`, width: `${position(firstIn) - position(start)}%` }}
           />
         )}
         {spans.map((span, i) => (
@@ -430,6 +437,7 @@ function PersonPanel({ row, week, now, weekendRecords, onClose }: {
   ]
     .filter(({ date, entry }) => dateKey(date) <= todayKey && entry !== "off")
     .reverse()
+  const fullDay = days.some(({ entry }) => typeof entry !== "string" && !!entry.scheduled_start_at)
 
   const summary =
     row.late > 0
@@ -491,7 +499,7 @@ function PersonPanel({ row, week, now, weekendRecords, onClose }: {
         </ul>
       </div>
       <div aria-hidden="true" className="flex justify-between pt-3 text-xs leading-4 tracking-[0.2px] text-ink-tertiary tabular-nums">
-        {TIMELINE_TICKS.map((hour) => (
+        {(fullDay ? [0, 6, 12, 18, 24] : TIMELINE_TICKS).map((hour) => (
           <span key={hour}>{String(hour).padStart(2, "0")}:00</span>
         ))}
       </div>
@@ -502,6 +510,11 @@ function PersonPanel({ row, week, now, weekendRecords, onClose }: {
           const record = typeof entry === "string" ? null : entry
           const assistedBy = ASSISTED_CLOCK_IN_ROLE[record?.verification_source ?? "off_site"]
           const location = assistedBy ? ` · ${assistedBy}-assisted` : record?.location_verified === false ? " · Remote" : ""
+          const overnight = Boolean(record?.scheduled_end_at?.slice(0, 10) === todayKey)
+          const clockOutTime = record?.clock_out_time
+          const departure = clockOutTime
+            ? clockOf(clockOutTime) + (record?.scheduled_end_at && clockOutTime.slice(0, 10) > record.date ? " (+1 day)" : "")
+            : isToday || overnight ? "Still in" : "—"
           return (
             <li key={date.toISOString()} className="border-b border-line pt-4 pb-3.5">
               <div className="flex items-baseline justify-between gap-3">
@@ -513,14 +526,17 @@ function PersonPanel({ row, week, now, weekendRecords, onClose }: {
                   title={record ? LOCATION_TITLE[record.verification_source ?? "off_site"] : undefined}
                 >
                   {record
-                    ? `In ${clockOf(record.clock_in_time)} · Out ${record.clock_out_time ? clockOf(record.clock_out_time) : isToday ? "Still in" : "—"}${location}`
+                    ? `In ${clockOf(record.clock_in_time)} · Out ${departure}${location}`
                     : isToday
                       ? "Not in yet"
                       : "Absent"}
                 </p>
               </div>
               {record ? (
-                <DayTimeline record={record} isToday={isToday} now={now} />
+                <>
+                  <DayTimeline record={record} isToday={isToday} now={now} fullDay={fullDay} />
+                  {record.shift_check_ins && <div className="mt-3"><SecurityShiftCheckIns record={record} now={now} /></div>}
+                </>
               ) : (
                 <div className="mt-2.5 h-3.5 rounded-full border border-line bg-canvas" />
               )}
@@ -555,7 +571,7 @@ function PersonPanel({ row, week, now, weekendRecords, onClose }: {
       {days.length === 0 && <p className="pt-4 text-sm text-ink-tertiary">Nothing to show for this week yet.</p>}
 
       <p className="pt-5 text-sm leading-5 text-ink-secondary">
-        {summary} Shift starts at {SHIFT_START_LABEL}.
+        {summary} {fullDay ? "Lateness uses the scheduled start for each shift." : `Shift starts at ${SHIFT_START_LABEL}.`}
       </p>
     </SectionCard>
   )

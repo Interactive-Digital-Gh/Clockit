@@ -133,6 +133,9 @@ export interface ApiAttendance {
   clock_in_time: string;
   clock_out_time: string | null;
   status: string;
+  scheduled_start_at?: string | null;
+  scheduled_end_at?: string | null;
+  shift_check_ins?: { scheduled_at: string; clock_in_time: string; location_verified: boolean }[] | null;
   work_location_note?: string | null;
   work_location_note_required?: boolean;
   total_hours: number | null;
@@ -186,11 +189,13 @@ export const api = {
     localIp: string | null,
     location?: { latitude: number; longitude: number; accuracyM: number | null } | null,
     qrToken?: string,
+    shiftCheckIn = false,
   ) =>
     apiFetch<ApiAttendance>('/attendance/clock-in', {
       method: 'POST',
       body: JSON.stringify({
         qr_token: qrToken,
+        shift_check_in: shiftCheckIn,
         local_ip: localIp,
         latitude: location?.latitude ?? null,
         longitude: location?.longitude ?? null,

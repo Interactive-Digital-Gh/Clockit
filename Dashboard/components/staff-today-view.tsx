@@ -1,18 +1,19 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { format, parseISO } from "date-fns"
+import { addDays, format, parseISO } from "date-fns"
 import { CalendarDays, Clock, Loader2, LogOut } from "lucide-react"
 
 import { ClockDial } from "@/components/clock-dial"
 import { PageHeader } from "@/components/ui/page-header"
 import { SectionCard, SectionHeader, TonePill, type Tone } from "@/components/ui/section-card"
 import { clockOf, dateKey, hoursOf, workWeek } from "@/lib/attendance-insights"
-import { effectiveMode, recordedLocation } from "@/lib/report-locations"
+import { effectiveMode, plannedShift, recordedLocation } from "@/lib/report-locations"
 import { cn } from "@/lib/utils"
 import { useMyAttendance } from "@/hooks/use-my-attendance"
 import { LateReason } from "@/components/late-reason"
 import { WorkLocationNote } from "@/components/work-location-note"
+import { SecurityShiftCheckIns } from "@/components/security-shift-check-ins"
 import { useProfile } from "@/hooks/use-profile"
 import type { WorkMode } from "@/lib/types"
 
@@ -48,7 +49,7 @@ function greeting(now: Date, name: string): string {
 /** Today for staff: clock in or out, see the plan, and add context to attendance. */
 export function StaffTodayView() {
   const { profile } = useProfile()
-  const { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, applyWorkLocationNote, plan, modeToday: mode, agency } = useMyAttendance(30)
+  const { records, today, isLoading, working, now, clockIn, clockOut, shiftCheckIn, applyLateReason, applyWorkLocationNote, plan, modeToday: mode, agency } = useMyAttendance(30)
 
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] ?? ""
   const todayKey = now ? dateKey(now) : ""
@@ -115,7 +116,7 @@ export function StaffTodayView() {
       title = "Ready to start?"
       text = "Scan the Clockit code at the front desk with your phone, or clock in from here."
     }
-    action = (
+    action = again && today.shift_check_ins ? null : (
       <button type="button" className={again ? quietAction : primaryAction} onClick={clockIn} disabled={working}>
         {working ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Clock aria-hidden="true" />}
         {again ? "Clock in again" : "Clock in"}
@@ -125,6 +126,10 @@ export function StaffTodayView() {
   }
 
   const week = now ? workWeek(now) : []
+  if (week.length) {
+    const weekend = [addDays(week[0], 5), addDays(week[0], 6)]
+    if (weekend.some(day => plannedShift(plan, dateKey(day)))) week.push(...weekend)
+  }
   const byDate = new Map(records.map((record) => [record.date, record]))
   if (today) byDate.set(today.date, today)
   const homeDays = week.filter((day) => effectiveMode(plan, dateKey(day)) === "remote").map((day) => format(day, "EEE"))
@@ -150,6 +155,7 @@ export function StaffTodayView() {
             <h2 className="mt-4 font-heading text-[28px] leading-9 font-bold tracking-[-0.4px] text-ink">{title}</h2>
             <p className="mt-4 min-h-12 text-base leading-6 text-ink-secondary">{text}</p>
             {action && <div className="mt-9">{action}</div>}
+            {today?.shift_check_ins && <div className="mt-3"><SecurityShiftCheckIns record={today} now={now} onCheckIn={isIn ? shiftCheckIn : undefined} working={working} /></div>}
             {today && (
               <div className="mt-3"><WorkLocationNote key={today.id} record={today} onSaved={applyWorkLocationNote} /></div>
             )}
@@ -165,6 +171,7 @@ export function StaffTodayView() {
             {week.map((day) => {
               const key = dateKey(day)
               const planned = effectiveMode(plan, key)
+              const hours = plannedShift(plan, key)
               const holidayName = planned === "off" && plan?.public_holidays?.[key]
               const record = byDate.get(key)
               const isToday = key === todayKey
@@ -184,8 +191,8 @@ export function StaffTodayView() {
                       {holidayName ? "Holiday" : MODE[planned].label}
                     </TonePill>
                   )}
-                  <span className="ml-auto text-sm leading-5 text-ink-secondary">
-                    {record ? clockOf(record.clock_in_time) : isToday ? "Not yet" : "—"}
+                  <span className="ml-auto text-right text-sm leading-5 text-ink-secondary">
+                    {hours ? `${hours.start}–${hours.end}${hours.end < hours.start ? " (+1 day)" : ""}` : record ? clockOf(record.clock_in_time) : isToday ? "Not yet" : "—"}
                   </span>
                 </li>
               )

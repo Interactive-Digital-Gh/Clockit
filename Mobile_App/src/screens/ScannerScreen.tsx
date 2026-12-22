@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useIsFocused } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useApp } from '../context/AppContext';
-import { clockInEmployee, looksLikeAttendanceQr } from '../services/attendanceService';
+import { clockInEmployee, fetchTodayAttendance, looksLikeAttendanceQr } from '../services/attendanceService';
 import { notifyLateClockIn } from '../lib/notifications';
 import { confirmIdentityForClockIn } from '../lib/biometricGate';
 import { RootStackParamList } from '../navigation/AppNavigator';
@@ -88,7 +88,14 @@ export default function ScannerScreen() {
       return;
     }
     try {
-      const record = await clockInEmployee(user.id, false, qrToken);
+      const open = await fetchTodayAttendance(user.id);
+      const shiftCheckIn = open?.shift_check_ins != null && open.clock_out_time == null;
+      const record = await clockInEmployee(user.id, false, qrToken, shiftCheckIn);
+      if (shiftCheckIn) {
+        nav.goBack();
+        Alert.alert('Shift check-in recorded');
+        return;
+      }
       // record.clock_in_time is always the day's FIRST arrival (used for the
       // late cutoff) — accurate only for that first session. A re-entry
       // scan later in the day returns the same day record with total_hours

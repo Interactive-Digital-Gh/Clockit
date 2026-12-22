@@ -228,7 +228,7 @@ async function buildReportModel(records: AttendanceRecord[], options: Partial<Ex
     scope: agencies.size === 1 ? [...agencies][0] : "All agencies",
     noun,
     workingDays: Math.max(1, workdays.length),
-    shiftStart: SHIFT_START_LABEL,
+    shiftStart: inRange.some((record) => record.scheduled_start_at) ? null : SHIFT_START_LABEL,
     current: { label: periodLabel(start, end), short: periodLabel(start, end, true), counts: bandCounts(inRange) },
     previous,
     rows,

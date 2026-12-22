@@ -12,10 +12,10 @@ export const SHIFT_START_LABEL = "08:30"
 
 /** Arrival bands — same cut-offs as Backend/app/services/report_email.py. */
 export const ARRIVAL_BANDS = [
-  { key: "early", label: "Early", range: "by 08:30", color: "var(--hr-bg-brand)", tone: "success" },
-  { key: "l1", label: "L1", range: "08:31 to 09:00", color: "var(--brand-300)", tone: "info" },
-  { key: "l2", label: "L2", range: "09:01 to 10:00", color: "var(--chart-5)", tone: "warning" },
-  { key: "l3", label: "L3", range: "after 10:00", color: "var(--accent-alert)", tone: "danger" },
+  { key: "early", label: "Early", range: "On time", color: "var(--hr-bg-brand)", tone: "success" },
+  { key: "l1", label: "L1", range: "Up to 30 min after start", color: "var(--brand-300)", tone: "info" },
+  { key: "l2", label: "L2", range: "31–90 min after start", color: "var(--chart-5)", tone: "warning" },
+  { key: "l3", label: "L3", range: "Over 90 min after start", color: "var(--accent-alert)", tone: "danger" },
 ] as const
 
 export type BandCounts = [number, number, number, number]
@@ -45,6 +45,11 @@ export function average(values: number[]): number | null {
 }
 
 export function bandOf(record: AttendanceRecord): 0 | 1 | 2 | 3 {
+  if (record.scheduled_start_at) {
+    if (record.status !== "late") return 0
+    const delay = Math.floor((Date.parse(record.clock_in_time) - Date.parse(record.scheduled_start_at)) / 60_000)
+    return delay <= 30 ? 1 : delay <= 90 ? 2 : 3
+  }
   const minutes = minutesOfDay(record.clock_in_time)
   if (minutes <= SHIFT_START_MINUTES) return 0
   if (minutes <= 9 * 60) return 1

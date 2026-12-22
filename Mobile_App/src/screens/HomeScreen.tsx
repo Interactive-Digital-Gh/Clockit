@@ -4,7 +4,7 @@ import { HugeiconsIcon } from '@hugeicons/react-native';
 import { Location01Icon, Logout01Icon, QrCode01Icon } from '@hugeicons/core-free-icons';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation, CompositeNavigationProp } from '@react-navigation/native';
+import { useIsFocused, useNavigation, CompositeNavigationProp } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { useApp } from '../context/AppContext';
@@ -35,23 +35,41 @@ function todayLabel() {
 
 export default function HomeScreen() {
   const nav = useNavigation<NavProp>();
+  const focused = useIsFocused();
   const insets = useSafeAreaInsets();
   const { user, clockedIn, clockInTime, clockIn, clockOut } = useApp();
   const employeeId = user?.id;
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [clockingIn, setClockingIn] = useState(false);
+  const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    if (!employeeId) return;
+    if (!employeeId || !focused) return;
     let active = true;
     fetchAttendanceHistory(employeeId, 10)
       .then((history) => { if (active) setRecords(history); })
       .catch(() => {});
     return () => { active = false; };
-  }, [employeeId, clockedIn]);
+  }, [employeeId, clockedIn, focused]);
+
+  useEffect(() => {
+    if (!clockedIn || !focused) return;
+    const timer = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, [clockedIn, focused]);
 
   const today = new Date().toISOString().slice(0, 10);
-  const todayRecord = records.find((record) => record.date === today);
+  const todayRecord = records.find((record) => record.scheduled_end_at && !record.clock_out_time &&
+    new Date(record.scheduled_end_at).toISOString().slice(0, 10) === today) ?? records.find((record) => record.date === today);
+  const checkIns = todayRecord?.shift_check_ins;
+  const shiftStart = todayRecord?.scheduled_start_at ? Date.parse(todayRecord.scheduled_start_at) : null;
+  const interval = 2 * 60 * 60 * 1000;
+  const slot = shiftStart == null ? -1 : Math.floor((now - shiftStart) / interval);
+  const canCheckIn = checkIns != null && slot >= 1 && slot <= 5 &&
+    !checkIns.some((item) => Date.parse(item.scheduled_at) === shiftStart! + slot * interval);
+  const nextSlot = canCheckIn ? slot : Math.max(1, slot + 1);
+  const nextCheckIn = shiftStart != null && nextSlot <= 5 ? new Date(shiftStart + nextSlot * interval)
+    .toLocaleTimeString('en-GB', { timeZone: 'Africa/Accra', hour: '2-digit', minute: '2-digit' }) : null;
   const notePending = todayRecord?.work_location_note_required && !todayRecord.work_location_note;
   const currentSession = todayRecord?.sessions?.find((session) => !session.clock_out_time);
   const officeVerified = currentSession?.location_verified ?? todayRecord?.location_verified;
@@ -61,7 +79,7 @@ export default function HomeScreen() {
   const daysPresent = Math.min(weekRecords.length, 5);
   const onTimePct = onTimeRate(weekRecords);
 
-  const handleClockIn = async () => {
+  const handleClockIn = async (shiftCheckIn = false) => {
     if (!user || clockingIn) return;
     setClockingIn(true);
     try {
@@ -69,11 +87,12 @@ export default function HomeScreen() {
         Alert.alert('Identity check failed', 'Confirm your identity to clock in.');
         return;
       }
-      const record = await clockInEmployee(user.id);
+      const record = await clockInEmployee(user.id, false, undefined, shiftCheckIn);
       const session = record.sessions?.find((entry) => !entry.clock_out_time);
       const time = new Date(session?.clock_in_time ?? record.clock_in_time)
         .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
       setRecords((current) => [record, ...current.filter((entry) => entry.id !== record.id)]);
+      if (shiftCheckIn) return;
       clockIn(time);
       if (record.total_hours == null && record.status === 'late') {
         notifyLateClockIn(record.clock_in_time).catch(() => {});
@@ -88,7 +107,8 @@ export default function HomeScreen() {
   const handleClockOut = async () => {
     if (!user) return;
     try {
-      await clockOutEmployee(user.id);
+      const record = await clockOutEmployee(user.id);
+      setRecords((current) => [record, ...current.filter((entry) => entry.id !== record.id)]);
       clockOut();
       // A deliberate clock-out means "I'm done for today" — don't let auto
       // clock-in undo it just because the phone is still on office WiFi.
@@ -132,10 +152,26 @@ export default function HomeScreen() {
                 </View>
               )}
               {notePending && <Text style={styles.locationText}>Save your work location note before clocking out.</Text>}
+              {checkIns != null && (
+                <>
+                  <Text style={styles.locationText}>
+                    {checkIns.length} of 5 two-hour check-ins recorded{nextCheckIn ? ` · ${canCheckIn ? 'Due' : 'Next'} at ${nextCheckIn} GMT` : ''}
+                  </Text>
+                  {canCheckIn && <>
+                    <TouchableOpacity style={styles.scanBtn} onPress={() => nav.navigate('Scanner')} disabled={clockingIn} accessibilityRole="button">
+                      <HugeiconsIcon icon={QrCode01Icon} size={20} color="#fff" />
+                      <Text style={styles.scanBtnText}>Scan for shift check-in</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.outlineBtn} onPress={() => handleClockIn(true)} disabled={clockingIn} accessibilityRole="button">
+                      <Text style={styles.outlineBtnText}>{clockingIn ? 'Checking in…' : 'Record shift check-in'}</Text>
+                    </TouchableOpacity>
+                  </>}
+                </>
+              )}
               <TouchableOpacity
                 style={[styles.outlineBtn, notePending && styles.disabledBtn]}
                 onPress={handleClockOut}
-                disabled={notePending}
+                disabled={notePending || clockingIn}
                 accessibilityRole="button"
                 activeOpacity={0.8}
               >
@@ -164,7 +200,7 @@ export default function HomeScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.outlineBtn, styles.clockInBtn]}
-                onPress={handleClockIn}
+                onPress={() => handleClockIn()}
                 disabled={clockingIn}
                 accessibilityRole="button"
                 activeOpacity={0.85}

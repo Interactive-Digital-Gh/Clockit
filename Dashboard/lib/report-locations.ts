@@ -3,9 +3,13 @@ import type { AttendanceRecord, Employee, PersonalSchedule, PublicHolidays, Work
 export const SCHEDULE_NOTE = "Dated assignments take priority over public holidays and recurring schedules. Remote / unverified means the clock-in had no office verification."
 export const EMPTY_PUBLIC_HOLIDAYS: PublicHolidays = Object.freeze({})
 export type ReportRecord = AttendanceRecord & { planned?: string; actual?: string; schedule_check?: string; missing?: boolean }
-export function plannedMode(schedule: WorkSchedule | null | undefined, date: string) {
+function patternOn(schedule: WorkSchedule | null | undefined, date: string) {
   if (!schedule) return undefined
-  const pattern = date >= schedule.starts_on ? schedule : schedule.previous?.findLast((p) => p.starts_on <= date)
+  return date >= schedule.starts_on ? schedule : schedule.previous?.findLast((p) => p.starts_on <= date)
+}
+
+export function plannedMode(schedule: WorkSchedule | null | undefined, date: string) {
+  const pattern = patternOn(schedule, date)
   if (!pattern) return undefined
   const day = new Date(`${date}T12:00:00Z`)
   const weekday = (day.getUTCDay() + 6) % 7
@@ -22,6 +26,11 @@ export function isWithinPlacement(employee: Pick<Employee, "date_join" | "tempor
 
 export function effectiveMode(plan: WorkPlan | null | undefined, date: string, holidays = plan?.public_holidays) {
   return plan?.assignments?.[date] ?? (holidays?.[date] ? "off" : plannedMode(plan?.work_schedule, date))
+}
+
+export function plannedShift(plan: WorkPlan | null | undefined, date: string) {
+  const mode = effectiveMode(plan, date)
+  return mode && mode !== "off" ? patternOn(plan?.work_schedule, date)?.shift_hours : undefined
 }
 
 export function recordedLocation(record: AttendanceRecord) {

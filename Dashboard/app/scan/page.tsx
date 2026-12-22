@@ -9,12 +9,13 @@ import { toast } from "sonner"
 import { ClockitLogo } from "@/components/clockit-logo"
 import { LateReason } from "@/components/late-reason"
 import { WorkLocationNote } from "@/components/work-location-note"
+import { SecurityShiftCheckIns } from "@/components/security-shift-check-ins"
 import { ClockDial } from "@/components/clock-dial"
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { AccountMenu } from "@/components/account-menu"
 import { api, ApiError } from "@/lib/api"
 import { SHIFT_START_LABEL, SHIFT_START_MINUTES, dateKey } from "@/lib/attendance-insights"
-import { effectiveMode } from "@/lib/report-locations"
+import { effectiveMode, plannedShift } from "@/lib/report-locations"
 import { cn } from "@/lib/utils"
 import { getLocation } from "@/lib/geolocation"
 import { useProfile } from "@/hooks/use-profile"
@@ -123,6 +124,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
   const [today, setToday] = useState<AttendanceRecord | null>(null)
   const [now, setNow] = useState<Date | null>(null)
   const [plan, setPlan] = useState<PersonalSchedule | null>(null)
+  const [checkingIn, setCheckingIn] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -204,13 +206,33 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
     }
   }, [t])
 
+  async function handleShiftCheckIn() {
+    setCheckingIn(true)
+    try {
+      const location = t ? {} : await getLocation()
+      const record = await api.myClockIn({
+        ...location, shift_check_in: true,
+        ...(t ? { qr_token: `${window.location.origin}/scan?t=${encodeURIComponent(t)}` } : {}),
+      })
+      setToday(record)
+      toast.success("Shift check-in recorded")
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : "Could not record your shift check-in.")
+    } finally {
+      setCheckingIn(false)
+    }
+  }
+
   const firstName = profile?.full_name?.trim().split(/\s+/)[0] ?? ""
   const activeSession = today?.sessions?.find((visit) => !visit.clock_out_time) ?? today
   const agency = activeSession?.location_verified ? today?.employee?.agency?.name ?? plan?.agency : null
   const returning = today != null
   const minuteOfDay = now ? now.getHours() * 60 + now.getMinutes() : 0
-  const lateBy = minuteOfDay - SHIFT_START_MINUTES
-  const lateNow = !returning && lateBy > 0
+  const hours = now ? plannedShift(plan, dateKey(now)) : undefined
+  const startLabel = hours?.start ?? SHIFT_START_LABEL
+  const shiftStart = hours ? Number(hours.start.slice(0, 2)) * 60 + Number(hours.start.slice(3)) : SHIFT_START_MINUTES
+  const lateBy = minuteOfDay - shiftStart
+  const lateNow = !returning && lateBy > (hours ? 5 : 0)
   // A scheduled home day, opened without a front-desk code. Scanning the code at the office is an office day.
   const mode = !t && now ? effectiveMode(plan, dateKey(now)) : undefined
   const fromHome = mode === "remote"
@@ -267,7 +289,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
       <StatusLine tone="success">{notePending ? "Save your work location note before clocking out." : "You’re clocked in"}</StatusLine>
     )
     action = (
-      <button type="button" className={primaryAction} onClick={handleClockOut} disabled={status === "clocking-out" || notePending}>
+      <button type="button" className={primaryAction} onClick={handleClockOut} disabled={status === "clocking-out" || checkingIn || notePending}>
         {status === "clocking-out" ? "Clocking out…" : "Clock out"}
       </button>
     )
@@ -290,18 +312,18 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
       </ClockDial>
     )
     title = status === "clocked-out" ? "You’re clocked out" : "You’re done for today"
-    detail = "Clock in again if you return to work."
+    detail = today.shift_check_ins ? "Security shift complete." : "Clock in again if you return to work."
     link = true
     action = (
       <div className="flex flex-col items-center gap-2 text-center text-[13px] leading-[18px] tracking-[0.1px] text-ink-tertiary">
         {status === "clocked-out" && <Confirmation>Clocked out at {clock(today.clock_out_time)}</Confirmation>}
-        <button
+        {!today.shift_check_ins && <button
           type="button"
           className="cursor-pointer rounded font-semibold text-ink-secondary underline underline-offset-2 outline-none hover:text-ink focus-visible:ring-3 focus-visible:ring-ring/40"
           onClick={() => handleClockIn(status)}
         >
           Back at work? Clock in again
-        </button>
+        </button>}
       </div>
     )
   } else {
@@ -325,7 +347,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
     ) : fromHome ? (
       <StatusLine tone="success">On your home-day schedule</StatusLine>
     ) : lateBy === 0 ? (
-      <StatusLine tone="success">Your shift starts now, at {SHIFT_START_LABEL}</StatusLine>
+      <StatusLine tone="success">Your shift starts at {startLabel}</StatusLine>
     ) : (
       <StatusLine tone="success">{spell(-lateBy)} before your shift</StatusLine>
     )
@@ -364,6 +386,7 @@ export default function ScanPage({ searchParams }: { searchParams: Promise<{ t?:
           <div className="mt-1.5 max-w-[313px] text-center text-base leading-6 text-ink-secondary">{detail}</div>
           {link && <AttendanceLink />}
           <div className={cn("w-full", link ? "mt-[22px]" : "mt-[52px]")}>{action}</div>
+          {today?.shift_check_ins && <div className="mt-3 w-full"><SecurityShiftCheckIns record={today} now={now} onCheckIn={today.clock_out_time ? undefined : handleShiftCheckIn} working={checkingIn || status === "clocking-out"} /></div>}
           {today && (
             <div className="mt-3 w-full">
               <WorkLocationNote key={today.id} record={today} onSaved={(id, note) =>

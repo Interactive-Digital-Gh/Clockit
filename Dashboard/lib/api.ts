@@ -65,7 +65,7 @@ export interface TemporaryStaffDetails {
   name: string
   email: string
   agency_id: string
-  employment_type: "Intern" | "National Service"
+  employment_type: "Intern" | "National Service" | "Security Officer"
   access_ends_on: string
 }
 
@@ -111,7 +111,7 @@ export const api = {
   myAttendance: (limit = 60) => apiFetch<AttendanceRecord[]>(`/attendance/my?limit=${limit}`),
   myToday: () => apiFetch<AttendanceRecord | null>("/attendance/my/today"),
   mySchedule: () => apiFetch<PersonalSchedule>("/attendance/my/schedule", { cache: "no-store" }),
-  myClockIn: (body: { qr_token?: string; latitude?: number | null; longitude?: number | null; location_accuracy_m?: number | null } = {}) =>
+  myClockIn: (body: { qr_token?: string; shift_check_in?: boolean; latitude?: number | null; longitude?: number | null; location_accuracy_m?: number | null } = {}) =>
     apiFetch<AttendanceRecord>("/attendance/my/clock-in", {
       method: "POST",
       body: JSON.stringify(body),

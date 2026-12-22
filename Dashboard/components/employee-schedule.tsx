@@ -61,6 +61,7 @@ export function EmployeeSchedule({ employee, onSaved, onClose }: {
         />
       </div>
       <ScheduleEditor key={week} week={week} employeeId={employee.id} onCancel={onClose}
+        placementType={employee.temporary_access_ends_on ? employee.employment_type ?? "Temporary" : undefined}
         onSaved={saved} onRemove={employee.work_schedule ? remove : undefined} />
     </DialogContent>
   )

@@ -36,7 +36,7 @@ export interface ReportPdfModel {
   scope: string
   noun: "day" | "week" | "period"
   workingDays: number
-  shiftStart: string
+  shiftStart: string | null
   current: ReportPdfPeriod
   previous: ReportPdfPeriod | null
   rows: ReportPdfRow[]
@@ -213,9 +213,11 @@ export function renderReportPdf(model: ReportPdfModel, assets: ReportPdfAssets =
     frame(x, 848, 161.5, 76, 14)
     dot(x + 19, 872, band.color)
     text(band.label, x + 32, 862, { size: 14, lh: 20, weight: 500 })
-    text(band.range, x + 14, 890, { size: 13, lh: 18, color: SECONDARY })
+    const ranges = ["On time", "Up to 30 min after start", "31–90 min after start", "Over 90 min after start"]
+    text(model.shiftStart ? band.range : ranges[index], x + 14, 890, { size: 13, lh: 18, color: SECONDARY })
   })
-  text(`Shift starts at ${model.shiftStart}. Expected days at work this ${model.noun}: ${model.workingDays}.`, LEFT, 944, {
+  const shiftNote = model.shiftStart ? `Shift starts at ${model.shiftStart}.` : "Arrival bands use the planned shift start."
+  text(`${shiftNote} Expected days at work this ${model.noun}: ${model.workingDays}.`, LEFT, 944, {
     size: 13, lh: 18, color: TERTIARY,
   })
 
@@ -295,8 +297,8 @@ export function renderReportPdf(model: ReportPdfModel, assets: ReportPdfAssets =
   y += text(
     moves && previous
       ? `The charts compare the ${model.noun} under review (${model.current.label}) with the ${before} (${previous.label}). ` +
-        `Early arrivals ${moved(moves[0])}. Minor lateness between 08:31 and 09:00 (L1) ${moved(moves[1])}. ` +
-        `Arrivals between 09:01 and 10:00 (L2) ${moved(moves[2])}, and extreme lateness after 10:00 (L3) ${moved(moves[3])}. ` +
+        `On-time arrivals ${moved(moves[0])}. Arrivals up to 30 minutes after shift start (L1) ${moved(moves[1])}. ` +
+        `Arrivals 31 to 90 minutes after shift start (L2) ${moved(moves[2])}, and arrivals over 90 minutes after shift start (L3) ${moved(moves[3])}. ` +
         `Overall, punctuality ${moves[0] > 0 ? "improved" : moves[0] < 0 ? "slipped" : "held steady"}${moves[0] !== 0 && Math.abs(moves[0]) <= 3 ? " slightly" : ""} this ${model.noun}. ` +
         "Changes are in percentage points of all clock-ins."
       : `Chart 1 shows when team members clocked in during the ${model.noun} under review (${model.current.label}). ` +

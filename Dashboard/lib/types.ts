@@ -20,7 +20,8 @@ export interface Agency {
 
 export type WorkMode = "office" | "remote" | "off_site" | "off"
 export type PublicHolidays = Readonly<Record<string, string>>
-export interface WorkPattern { pattern?: "cycle" | "monthly"; starts_on: string; weeks: WorkMode[][] }
+export interface ShiftHours { start: string; end: string }
+export interface WorkPattern { pattern?: "cycle" | "monthly"; starts_on: string; weeks: WorkMode[][]; shift_hours?: ShiftHours | null }
 export interface WorkSchedule extends WorkPattern { previous?: WorkPattern[] }
 export interface PersonalSchedule {
   work_schedule: WorkSchedule | null
@@ -88,6 +89,9 @@ export interface AttendanceRecord {
   clock_in_time: string
   clock_out_time: string | null
   status: string
+  scheduled_start_at?: string | null
+  scheduled_end_at?: string | null
+  shift_check_ins?: (Pick<AttendanceSession, "clock_in_time" | "location_verified" | "verification_source"> & { scheduled_at: string })[] | null
   late_reason?: string | null
   work_location_note?: string | null
   work_location_note_required?: boolean

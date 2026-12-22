@@ -29,6 +29,7 @@ interface EditorProps {
   employeeId: string
   week: string
   trafficWorkspace?: boolean
+  placementType?: string
   onSaved: () => void
   onCancel: () => void
   onRemove?: (version: string) => Promise<void>
@@ -89,7 +90,7 @@ const presets: Record<string, WorkMode[]> = {
   "month-two": ["remote", "remote", "office", "office", "office"],
 }
 
-function ScheduleFields({ employeeId, week, data, trafficWorkspace = false, onSaved, onCancel, onRemove, reload }: EditorProps & { data: ScheduleWeek; reload: () => void }) {
+function ScheduleFields({ employeeId, week, data, trafficWorkspace = false, placementType, onSaved, onCancel, onRemove, reload }: EditorProps & { data: ScheduleWeek; reload: () => void }) {
   const originalRepeat = repeatFor(data.pattern)
   const originalWeeks = weeksFrom(data.pattern, week)
   const [repeat, setRepeat] = useState<Repeat>("once")
@@ -99,6 +100,15 @@ function ScheduleFields({ employeeId, week, data, trafficWorkspace = false, onSa
   const [selectedBlock, setSelectedBlock] = useState(0)
   const [saving, setSaving] = useState(false)
   const [conflict, setConflict] = useState(false)
+  const [shiftStart, setShiftStart] = useState(data.pattern?.shift_hours?.start ?? "")
+  const [shiftEnd, setShiftEnd] = useState(data.pattern?.shift_hours?.end ?? "")
+  const security = placementType === "Security Officer"
+  const end = security
+    ? (shiftStart ? `${String((Number(shiftStart.slice(0, 2)) + 12) % 24).padStart(2, "0")}${shiftStart.slice(2)}` : "")
+    : shiftEnd
+  const hoursComplete = (!shiftStart && !end) || (!!shiftStart && !!end && shiftStart !== end)
+  const shiftHours = shiftStart && end ? { start: shiftStart, end } : null
+  const hoursChanged = Boolean(placementType && (data.pattern?.shift_hours?.start !== shiftHours?.start || data.pattern?.shift_hours?.end !== shiftHours?.end))
 
   const recurring = repeat !== "once"
   const monthly = repeat === "monthly"
@@ -113,8 +123,8 @@ function ScheduleFields({ employeeId, week, data, trafficWorkspace = false, onSa
   const start = monthly ? format(addDays(parseISO(week), 6), "yyyy-MM-01") : week
   const changes = data.days.flatMap((day, i) => assignments[i] === day.assignment ? []
     : [{ day: day.day, revision: day.revision, location: assignments[i] }])
-  const dirty = recurring ? valid && (!data.pattern || monthly !== (data.pattern.pattern === "monthly")
-    || JSON.stringify(weeks) !== JSON.stringify(originalWeeks)) : changes.length > 0
+  const dirty = recurring ? valid && hoursComplete && (!data.pattern || monthly !== (data.pattern.pattern === "monthly")
+    || JSON.stringify(weeks) !== JSON.stringify(originalWeeks) || hoursChanged) : changes.length > 0
   const weekStart = addDays(parseISO(week), 7 * block)
   const dateLabel = monthly ? blockLabel(block) : `${format(weekStart, "d MMM")} to ${format(addDays(weekStart, 4), "d MMM")}`
 
@@ -189,7 +199,10 @@ function ScheduleFields({ employeeId, week, data, trafficWorkspace = false, onSa
     setSaving(true)
     try {
       if (recurring) {
-        await api.saveWorkPattern(employeeId, data.version, { pattern: monthly ? "monthly" : "cycle", starts_on: start, weeks }, trafficWorkspace)
+        await api.saveWorkPattern(employeeId, data.version, {
+          pattern: monthly ? "monthly" : "cycle", starts_on: start, weeks,
+          ...(placementType ? { shift_hours: shiftHours } : {}),
+        }, trafficWorkspace)
       } else {
         await api.saveScheduleWeek(employeeId, week, data.version, changes, trafficWorkspace)
       }
@@ -280,6 +293,28 @@ function ScheduleFields({ employeeId, week, data, trafficWorkspace = false, onSa
   const repeatNote = monthly ? `Each month resets on the 1st, starting ${format(parseISO(start), "d MMM yyyy")}.`
     : `Week 1 starts ${format(parseISO(start), "d MMM yyyy")}.`
   return <fieldset disabled={saving} className="flex min-w-0 flex-1 flex-col pt-5">
+    {placementType && <div className="mb-4 rounded-xl border border-line bg-canvas p-3">
+      <p className="text-sm font-semibold">Shift hours (Ghana time)</p>
+      {recurring ? <>
+        <div className="mt-2 grid grid-cols-2 gap-3">
+          <label className="grid gap-1 text-sm">Start time
+            <Input className="h-10" type="time" value={shiftStart} onChange={event => setShiftStart(event.target.value)} />
+          </label>
+          <label className="grid gap-1 text-sm">End time
+            <Input className="h-10" type="time" value={end} readOnly={security} onChange={event => setShiftEnd(event.target.value)} />
+          </label>
+        </div>
+        <p className="mt-2 text-xs text-ink-secondary">
+          {security ? "12-hour shifts with a check-in every two hours." : "These hours apply to working days in this pattern."}
+          {shiftStart && end && end < shiftStart && " The shift ends the following day."}
+          {shiftStart && end && end < shiftStart && " Set account access through the day of the final clock-out."}
+        </p>
+        {!hoursComplete && <p className="mt-1 text-xs text-destructive">Choose two different times or clear both fields.</p>}
+        {security && shiftStart && <Button size="sm" variant="ghost" onClick={() => { setShiftStart(""); setShiftEnd("") }}>Clear shift hours</Button>}
+      </> : <p className="mt-1 text-sm text-ink-secondary">{data.pattern?.shift_hours
+        ? `${data.pattern.shift_hours.start}–${data.pattern.shift_hours.end}`
+        : "Choose a repeating schedule to set shift hours."}</p>}
+    </div>}
     {recurring && valid && count > 1 && <div className="mb-4">{blockPicker}</div>}
     {(["remote", "off_site"] as const).map(mode => {
       const label = mode === "remote" ? "Home days" : "Offsite work"

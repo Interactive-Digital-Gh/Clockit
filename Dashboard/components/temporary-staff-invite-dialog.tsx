@@ -77,6 +77,7 @@ export function TemporaryStaffInviteDialog({ agencies, onCreated }: {
                   <option value="" disabled>Select type</option>
                   <option>Intern</option>
                   <option>National Service</option>
+                  <option>Security Officer</option>
                 </select>
               </label>
               <label className="grid min-w-0 gap-1.5 text-sm font-medium">

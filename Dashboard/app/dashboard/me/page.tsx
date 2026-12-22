@@ -18,6 +18,7 @@ import { Calendar, Check, Clock, Loader2, LogIn, LogOut, Timer, type LucideIcon 
 import { ReportIssueDialog } from "@/components/report-issue-dialog"
 import { LateReason } from "@/components/late-reason"
 import { TemporaryPasswordDialog } from "@/components/temporary-password-dialog"
+import { SecurityShiftCheckIns } from "@/components/security-shift-check-ins"
 import { WorkLocationNote } from "@/components/work-location-note"
 import { recordedLocation } from "@/lib/report-locations"
 import { PageHeader } from "@/components/ui/page-header"
@@ -61,7 +62,7 @@ function Stat({ icon, title, value, note }: { icon: LucideIcon; title: string; v
 
 export default function MyAttendancePage() {
   const { profile } = useProfile()
-  const { records, today, isLoading, working, now, clockIn, clockOut, applyLateReason, applyWorkLocationNote } = useMyAttendance(365)
+  const { records, today, isLoading, working, now, clockIn, clockOut, shiftCheckIn, applyLateReason, applyWorkLocationNote } = useMyAttendance(365)
   // Null until someone steps away from the current month.
   const [picked, setPicked] = useState<Date | null>(null)
   const [lateOnly, setLateOnly] = useState(false)
@@ -107,7 +108,7 @@ export default function MyAttendancePage() {
         description={`Your own clock-ins${firstName ? `, ${firstName}` : ""}. Everyone in Clockit sees this page.`}
       >
         {profile?.is_temporary_staff && <TemporaryPasswordDialog />}
-        {profile && (
+        {profile && !(today?.shift_check_ins && today.clock_out_time) && (
           <button
             type="button"
             className={headerButton}
@@ -131,6 +132,7 @@ export default function MyAttendancePage() {
           />
         )}
       </PageHeader>
+      {today?.shift_check_ins && <div className="max-w-xl"><SecurityShiftCheckIns record={today} now={now} onCheckIn={isIn ? shiftCheckIn : undefined} working={working} /></div>}
       {today && (
         <SectionCard key={today.id} className="max-w-xl px-5 py-3">
           <WorkLocationNote record={today} onSaved={applyWorkLocationNote} />
